@@ -108,6 +108,7 @@ export function NeedsAttention({
   scope,
   onCorrect,
   onCount,
+  active = true,
 }: {
   companyId: string
   timeZone: string
@@ -115,6 +116,8 @@ export function NeedsAttention({
   scope: Set<string> | null
   onCorrect: (p: CorrectAttendancePrefill) => void
   onCount?: (n: number) => void
+  /** True while the tab is showing: it reloads when opened. */
+  active?: boolean
 }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -156,10 +159,13 @@ export function NeedsAttention({
   }, [companyId, scope, timeZone])
 
   useEffect(() => { void load() }, [load])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (active) void load() }, [active])
+  // Every minute: the clock moves on (late / still in) and new clock-ins are picked up.
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 60_000)
+    const timer = window.setInterval(() => { void load() }, 60_000)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [load])
   useEffect(() => {
     const supabase = createClient()
     const ch = supabase.channel('needs-attention')

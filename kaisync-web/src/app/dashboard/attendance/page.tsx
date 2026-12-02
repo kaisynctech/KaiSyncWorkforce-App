@@ -650,6 +650,7 @@ export default function AttendancePage() {
           timeZone={timeZone}
           scope={scope}
           onCount={setAttentionCount}
+          active={view === 'attention'}
           onCorrect={p => { setCorrectPrefill(p); setView('timesheet') }}
         />
         </div>
