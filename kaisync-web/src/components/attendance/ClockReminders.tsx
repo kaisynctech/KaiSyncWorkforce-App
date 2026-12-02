@@ -199,18 +199,46 @@ export function FinishTimeCard({ ids, ready, onDone }: { ids: () => WorkerIds; r
   )
 }
 
-/** From the "Still clocked in" reminder: one tap for overtime, or clock out. */
-export function StillWorkingCard({ ids, open, auto = false, onClockOut, onClose }: {
+type ShiftStatus = { clocked_in?: boolean; clock_in?: string; last_in?: string; expected_finish?: string; overdue?: boolean; snoozed_until?: string | null }
+
+/**
+ * Past the expected finish (or from the "Still clocked in" reminder): two choices.
+ *  - Still working: reminded again in an hour.
+ *  - I forgot to clock out: pick the time you left (starts at the expected finish); saved straight away.
+ * Shows by itself when someone opens the app past their finish, even without tapping a reminder.
+ */
+export function StillWorkingCard({ ids, ready, clockedIn, action, onSaved, onClose }: {
   ids: () => WorkerIds
-  open: boolean
-  /** Opened from the reminder's "Still working" button: save it straight away. */
-  auto?: boolean
-  onClockOut: () => void
+  ready: boolean
+  clockedIn: boolean
+  /** What the reminder asked for: 'ask' | 'still' | 'forgot' (null = only when overdue). */
+  action: string | null
+  onSaved: () => void
   onClose: () => void
 }) {
+  const [status, setStatus] = useState<ShiftStatus | null>(null)
+  const [mode, setMode] = useState<'ask' | 'forgot' | 'snoozed' | 'saved'>('ask')
+  const [time, setTime] = useState('')
+  const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [savedText, setSavedText] = useState('')
+
+  const load = useCallback(async () => {
+    const { companyId, employeeId, token } = ids()
+    if (!companyId || !employeeId) return
+    const { data } = await rpc('employee_shift_status', { p_company_id: companyId, p_employee_id: employeeId, p_session_token: token })
+    const st = (data && typeof data === 'object' ? data : null) as ShiftStatus | null
+    setStatus(st)
+    if (st?.expected_finish) setTime(t => t || st.expected_finish!)
+  }, [ids])
+
+  useEffect(() => { if (ready && clockedIn) void load() }, [ready, clockedIn, load])
+  useEffect(() => {
+    if (!ready || !clockedIn) return
+    const timer = window.setInterval(() => { void load() }, 5 * 60_000)
+    return () => window.clearInterval(timer)
+  }, [ready, clockedIn, load])
 
   async function stillWorking() {
     const { companyId, employeeId, token } = ids()
@@ -219,31 +247,85 @@ export function StillWorkingCard({ ids, open, auto = false, onClockOut, onClose 
     const { error } = await rpc('employee_still_working', { p_company_id: companyId, p_employee_id: employeeId, p_session_token: token })
     setBusy(false)
     if (error) { setErr(error.message); return }
-    setDone(true)
+    setMode('snoozed')
+    void load()
   }
 
-  useEffect(() => {
-    if (open && auto && !done && !busy) void stillWorking()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, auto])
+  async function forgot() {
+    const { companyId, employeeId, token } = ids()
+    setBusy(true)
+    setErr(null)
+    const { data, error } = await rpc('employee_forgot_clock_out', {
+      p_company_id: companyId, p_employee_id: employeeId, p_session_token: token, p_time: time, p_reason: reason || null,
+    })
+    setBusy(false)
+    if (error) { setErr(error.message); return }
+    const out = (data as { out?: string } | null)?.out ?? time
+    setSavedText(`Clocked out at ${out}. Thanks: HR can see you gave this time.`)
+    setMode('saved')
+    onSaved()
+  }
 
-  if (done) {
+  // From the reminder's buttons.
+  useEffect(() => {
+    if (!ready || !clockedIn) return
+    if (action === 'still' && mode === 'ask' && !busy) void stillWorking()
+    if (action === 'forgot') setMode('forgot')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [action, ready, clockedIn])
+
+  if (mode === 'saved') {
     return (
       <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-2">
-        <p className="text-[13px] text-emerald-800">Got it, no more reminders today. Remember to clock out when you leave.</p>
-        <button type="button" onClick={onClose} className="text-[12px] font-semibold text-emerald-800 underline">OK</button>
+        <p className="text-[13px] text-emerald-800">{savedText}</p>
+        <button type="button" onClick={() => { setMode('ask'); onClose() }} className="text-[12px] font-semibold text-emerald-800 underline">OK</button>
       </div>
     )
   }
-  if (!open) return null
+  if (!ready || !clockedIn) return null
+  if (mode === 'snoozed') {
+    return (
+      <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-2">
+        <p className="text-[13px] text-emerald-800">Got it. We&apos;ll remind you again in an hour. Remember to clock out when you leave.</p>
+        <button type="button" onClick={() => { setMode('ask'); onClose() }} className="text-[12px] font-semibold text-emerald-800 underline">OK</button>
+      </div>
+    )
+  }
+  const asked = action === 'ask' || action === 'still' || action === 'forgot'
+  const overdue = !!status?.overdue && !status?.snoozed_until
+  if (!asked && !overdue) return null
+
   return (
     <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 space-y-2">
-      <p className="text-[13px] text-blue-800"><b>Working late?</b> That&apos;s fine. Tap &quot;Still working&quot; and we won&apos;t remind you again today. Overtime counts as normal.</p>
-      {err && <p className="text-[12px] text-red-600">{err}</p>}
-      <div className="flex gap-2">
-        <button type="button" disabled={busy} onClick={() => void stillWorking()} className="flex-1 h-10 rounded-lg bg-emerald-600 text-white text-[13px] font-semibold disabled:opacity-50">Still working</button>
-        <button type="button" onClick={() => { onClose(); onClockOut() }} className="flex-1 h-10 rounded-lg bg-red-600 text-white text-[13px] font-semibold">Clock out now</button>
-      </div>
+      <p className="text-[13px] text-blue-800">
+        <b>Still clocked in.</b>{status?.expected_finish ? ` Your shift ended at ${status.expected_finish}.` : ''} Are you still working, or did you forget to clock out?
+      </p>
+      {mode === 'forgot' ? (
+        <div className="space-y-2">
+          <div className="flex gap-2 flex-wrap items-end">
+            <label className="text-[12px] text-text-secondary font-semibold flex flex-col gap-1">I left at
+              <input type="time" value={time} onChange={e => setTime(e.target.value)} className="h-10 px-2 border border-border rounded-lg text-[15px] font-semibold bg-surface text-text-primary" />
+            </label>
+            <label className="flex-1 min-w-[160px] text-[12px] text-text-secondary font-semibold flex flex-col gap-1">Reason (optional)
+              <input value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Phone battery died" className="h-10 px-2 border border-border rounded-lg text-[13px] bg-surface text-text-primary" />
+            </label>
+          </div>
+          {err && <p className="text-[12px] text-red-600">{err}</p>}
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setMode('ask')} className="h-10 px-4 rounded-lg border border-border bg-surface text-[13px] font-semibold text-text-primary">Back</button>
+            <button type="button" disabled={busy || !time} onClick={() => void forgot()} className="flex-1 h-10 rounded-lg bg-blue-600 text-white text-[13px] font-semibold disabled:opacity-50">{busy ? 'Saving…' : 'Save my clock-out'}</button>
+          </div>
+          <p className="text-[11px] text-blue-800">HR can see that you gave this time.</p>
+        </div>
+      ) : (
+        <>
+          {err && <p className="text-[12px] text-red-600">{err}</p>}
+          <div className="flex gap-2">
+            <button type="button" disabled={busy} onClick={() => void stillWorking()} className="flex-1 h-10 rounded-lg bg-emerald-600 text-white text-[13px] font-semibold disabled:opacity-50">Still working</button>
+            <button type="button" onClick={() => setMode('forgot')} className="flex-1 h-10 rounded-lg bg-amber-600 text-white text-[13px] font-semibold">I forgot to clock out</button>
+          </div>
+        </>
+      )}
     </div>
   )
 }

@@ -130,7 +130,7 @@ self.addEventListener('push', (event) => {
     requireInteraction: still,
     data: { url: data.url || '/dashboard/employee/overview' },
     actions: still
-      ? [{ action: 'out', title: 'Clock out' }, { action: 'still', title: 'Still working' }]
+      ? [{ action: 'still', title: 'Still working' }, { action: 'forgot', title: 'I forgot to clock out' }]
       : [{ action: 'in', title: 'Clock in' }],
   }
   event.waitUntil(self.registration.showNotification(title, options))
@@ -140,7 +140,8 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const base = (event.notification.data && event.notification.data.url) || '/dashboard/employee/overview'
   const u = new URL(base, self.location.origin)
-  if (event.action === 'out') u.searchParams.set('clock', 'out')
+  if (event.action === 'forgot') u.searchParams.set('clock', 'forgot')
+  else if (event.action === 'out') u.searchParams.set('clock', 'out')
   else if (event.action === 'still') u.searchParams.set('clock', 'still')
   else if (event.action === 'in') u.searchParams.set('clock', 'in')
   const target = u.pathname + u.search

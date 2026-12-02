@@ -1427,9 +1427,10 @@ export default function EmployeeOverviewPage() {
         {showClockCard && (
           <StillWorkingCard
             ids={workerIds}
-            open={isClockedIn && (reminderAction === 'ask' || reminderAction === 'still')}
-            auto={reminderAction === 'still'}
-            onClockOut={() => setShowClockModal(true)}
+            ready={showClockCard && !loading}
+            clockedIn={isClockedIn}
+            action={reminderAction === 'ask' || reminderAction === 'still' || reminderAction === 'forgot' ? reminderAction : null}
+            onSaved={() => { setReminderAction(null); void refreshPunchStateAfterClock() }}
             onClose={() => setReminderAction(null)}
           />
         )}
