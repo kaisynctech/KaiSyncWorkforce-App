@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
@@ -9,6 +9,7 @@ import { useDashboardBootstrap } from '@/components/DashboardBootstrapContext'
 import { type QueuedPunch, getQueue, enqueue, shouldQueuePunchFailure, isSessionAuthError, SESSION_ENDED_MESSAGE } from '@/lib/punch-queue'
 import { flushQueuedPunchesFor } from '@/lib/punch-replay'
 import { flushClockTrail, logClockStep, type ClockStep } from '@/lib/clock-trail'
+import { FinishTimeCard, ReminderSetupBar, StillWorkingCard } from '@/components/attendance/ClockReminders'
 import {
   loadCompanyWorkspace,
   loadEmployeeWorkspace,
@@ -308,6 +309,9 @@ export default function EmployeeOverviewPage() {
   const empIdRef        = useRef<string | null>(null)
   const companyIdRef    = useRef<string | null>(null)
   const tokRef          = useRef<string | null>(null)
+  // Clock reminders: who this is (refs are filled in while the page loads), and what a reminder tap asked for.
+  const workerIds = useCallback(() => ({ companyId: companyIdRef.current, employeeId: empIdRef.current, token: tokRef.current }), [])
+  const [reminderAction, setReminderAction] = useState<string | null>(null)
   const tickerRef       = useRef<ReturnType<typeof setInterval> | null>(null)
   const employeeBranchRef = useRef<string | null>(null)
   const employeeBranchIdRef = useRef<string | null>(null)
@@ -877,6 +881,25 @@ export default function EmployeeOverviewPage() {
   const showClockCard = !isPending && modules.attendance
   const showWorkspace = !isPending
 
+  // A tap on a clock reminder opens this page with ?clock=in|out|still|ask.
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search)
+    const v = p.get('clock')
+    if (!v) return
+    setReminderAction(v)
+    p.delete('clock')
+    const q = p.toString()
+    window.history.replaceState(null, '', window.location.pathname + (q ? `?${q}` : ''))
+  }, [])
+  // "Clock in" / "Clock out" from a reminder: open the clock once the page knows where things stand.
+  useEffect(() => {
+    if (!showClockCard) return
+    if ((reminderAction === 'out' && isClockedIn) || (reminderAction === 'in' && !isClockedIn)) {
+      setShowClockModal(true)
+      setReminderAction(null)
+    }
+  }, [reminderAction, showClockCard, isClockedIn])
+
   function clockButtonLabel(): string {
     if (isClockedIn) return 'Clock Out'
     if (isOnLeave) return 'On Leave'
@@ -1371,6 +1394,19 @@ export default function EmployeeOverviewPage() {
               )}
             </div>
           </div>
+        )}
+
+        {/* Clock reminders: set-up bar, finish time for a shift closed at midnight, "Working late?" */}
+        {showClockCard && <ReminderSetupBar ids={workerIds} ready={showClockCard} />}
+        {showClockCard && <FinishTimeCard ids={workerIds} ready={showClockCard} />}
+        {showClockCard && (
+          <StillWorkingCard
+            ids={workerIds}
+            open={isClockedIn && (reminderAction === 'ask' || reminderAction === 'still')}
+            auto={reminderAction === 'still'}
+            onClockOut={() => setShowClockModal(true)}
+            onClose={() => setReminderAction(null)}
+          />
         )}
 
         {/* Missed sign-out banner */}

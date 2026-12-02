@@ -114,3 +114,44 @@ self.addEventListener('fetch', (event) => {
       ),
   )
 })
+
+// ── Clock reminders (web push) ──
+self.addEventListener('push', (event) => {
+  let data = {}
+  try { data = event.data ? event.data.json() : {} } catch { data = { body: event.data ? event.data.text() : '' } }
+  const title = data.title || 'KaiSync'
+  const still = typeof data.kind === 'string' && data.kind.startsWith('still_in')
+  const options = {
+    body: data.body || '',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: data.tag || 'kaisync-clock',
+    renotify: true,
+    requireInteraction: still,
+    data: { url: data.url || '/dashboard/employee/overview' },
+    actions: still
+      ? [{ action: 'out', title: 'Clock out' }, { action: 'still', title: 'Still working' }]
+      : [{ action: 'in', title: 'Clock in' }],
+  }
+  event.waitUntil(self.registration.showNotification(title, options))
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const base = (event.notification.data && event.notification.data.url) || '/dashboard/employee/overview'
+  const u = new URL(base, self.location.origin)
+  if (event.action === 'out') u.searchParams.set('clock', 'out')
+  else if (event.action === 'still') u.searchParams.set('clock', 'still')
+  else if (event.action === 'in') u.searchParams.set('clock', 'in')
+  const target = u.pathname + u.search
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if (new URL(c.url).origin === self.location.origin && 'navigate' in c) {
+          return c.focus().then(() => c.navigate(target))
+        }
+      }
+      return self.clients.openWindow(target)
+    }),
+  )
+})
