@@ -200,9 +200,11 @@ export function FinishTimeCard({ ids, ready, onDone }: { ids: () => WorkerIds; r
 }
 
 /** From the "Still clocked in" reminder: one tap for overtime, or clock out. */
-export function StillWorkingCard({ ids, open, onClockOut, onClose }: {
+export function StillWorkingCard({ ids, open, auto = false, onClockOut, onClose }: {
   ids: () => WorkerIds
   open: boolean
+  /** Opened from the reminder's "Still working" button: save it straight away. */
+  auto?: boolean
   onClockOut: () => void
   onClose: () => void
 }) {
@@ -219,6 +221,11 @@ export function StillWorkingCard({ ids, open, onClockOut, onClose }: {
     if (error) { setErr(error.message); return }
     setDone(true)
   }
+
+  useEffect(() => {
+    if (open && auto && !done && !busy) void stillWorking()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, auto])
 
   if (done) {
     return (
