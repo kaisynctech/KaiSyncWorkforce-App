@@ -268,9 +268,9 @@ BEGIN
     close_at_midnight = EXCLUDED.close_at_midnight, updated_at = now();
 END $function$;
 
--- Turned on for Winters and Ironvale (test company); other companies switch it on in Attendance → Needs attention.
-INSERT INTO public.clock_reminder_settings (company_id) VALUES
-  ('a3453fd7-d217-42a9-b89a-b61fce77b2fd'), ('ac99a73d-3768-4191-b8c3-550802d1ae26')
+-- On for Ironvale (test company) only. Every other company (Winters included) switches it on in
+-- Attendance → Needs attention → Clock reminders, once the new screens are live.
+INSERT INTO public.clock_reminder_settings (company_id) VALUES ('ac99a73d-3768-4191-b8c3-550802d1ae26')
 ON CONFLICT (company_id) DO NOTHING;
 
 -- ── Close shifts still open after midnight (runs every hour; each company in its own time zone) ──
