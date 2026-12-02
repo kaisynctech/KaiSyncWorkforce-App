@@ -22,7 +22,6 @@ import { downloadPayslipTemplatePdf, imageUrlToDataUrl } from '@/lib/payslip-pdf
 import { emailPayslip, payslipEmailSummary } from '@/lib/payroll/payslip-email'
 import { PayslipEmailNotice, type PayslipEmailSummary } from '@/components/payroll/PayslipEmailNotice'
 import { companyLetterhead } from '@/lib/letterhead'
-import { executeWithStepUp } from '@/lib/step-up'
 import { StepUpDialog } from '@/components/step-up-dialog'
 import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
@@ -415,7 +414,7 @@ export default function PayslipDetailPage() {
   const [stepUpOpen, setStepUpOpen] = useState(false)
   const [stepUpBusy, setStepUpBusy] = useState(false)
   const [stepUpError, setStepUpError] = useState<string | null>(null)
-  const [stepUpMessage, setStepUpMessage] = useState('Re-enter your password to save these bank details. This opens a 15-minute verification window.')
+  const [stepUpMessage, setStepUpMessage] = useState('Re-enter your password to continue. This opens a 15-minute verification window.')
   const [releasing, setReleasing] = useState(false)
   const [emailing, setEmailing] = useState(false)
   const [emailMsg, setEmailMsg] = useState<string | null>(null)
@@ -423,7 +422,7 @@ export default function PayslipDetailPage() {
   const stepUpResolverRef = useRef<((password: string | null) => void) | null>(null)
   const [leaveLines, setLeaveLines] = useState<{ start: string; end: string; type: string; unpaid: boolean }[]>([])
 
-  function promptStepUpPassword(message = 'Re-enter your password to save these bank details. This opens a 15-minute verification window.'): Promise<string | null> {
+  function promptStepUpPassword(message = 'Re-enter your password to continue. This opens a 15-minute verification window.'): Promise<string | null> {
     setStepUpMessage(message)
     setStepUpError(null)
     setStepUpBusy(false)
@@ -1016,23 +1015,16 @@ export default function PayslipDetailPage() {
     ) return
     setErrorMsg(null)
     const supabase = createClient()
-    const result = await executeWithStepUp(
-      supabase,
-      payment.company_id,
-      async () => {
-        const { error } = await supabase.rpc('update_employee_banking', {
-          p_company_id: payment.company_id,
-          p_employee_id: payment.employee_id,
-          p_bank_name: name || null,
-          p_bank_branch_code: branch || null,
-          p_bank_account: account || null,
-          p_account_type: personPay.account_type,
-        })
-        if (error) return { ok: false as const, message: error.message }
-        return { ok: true as const, data: undefined }
-      },
-      promptStepUpPassword,
-    )
+    // HR changes bank details straight away (no password again); the database keeps an audit record.
+    const { error: bankErr } = await supabase.rpc('update_employee_banking', {
+      p_company_id: payment.company_id,
+      p_employee_id: payment.employee_id,
+      p_bank_name: name || null,
+      p_bank_branch_code: branch || null,
+      p_bank_account: account || null,
+      p_account_type: personPay.account_type,
+    })
+    const result = bankErr ? { ok: false as const, message: bankErr.message } : { ok: true as const }
     if (!result.ok) {
       setErrorMsg(result.message)
       setBankName(personPay.bank_name ?? '')

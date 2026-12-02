@@ -17,7 +17,6 @@ import {
   normalizeAccessLevel,
   normalizeEmploymentType,
 } from '@/lib/employee-taxonomy'
-import { executeWithStepUp } from '@/lib/step-up'
 import type { Branch, Employee, ShiftTemplate } from '@/types/database'
 
 export type EmployeeResult<T> =
@@ -365,6 +364,7 @@ export async function updateEmployee(
   input: EmployeeUpdateInput,
   opts?: EmployeeUpdateOptions
 ): Promise<EmployeeResult<void>> {
+  void opts // promptPassword is no longer needed for bank details (kept so callers don't change)
   const desiredRole = normalizeAccessLevel(input.accessLevel)
 
   const currentRes = await getEmployee(supabase, input.companyId, employeeId)
@@ -470,35 +470,17 @@ export async function updateEmployee(
   }
 
   if (bankingChanged) {
-    const prompt = opts?.promptPassword
-    if (!prompt) {
-      return {
-        ok: false,
-        message: 'Profile saved. Banking was not updated: step-up verification is required to save banking details.',
-      }
-    }
-    const bankResult = await executeWithStepUp(
-      supabase,
-      input.companyId,
-      async () => {
-        const { error: bankErr } = await supabase.rpc('update_employee_banking', {
-          p_company_id: input.companyId,
-          p_employee_id: employeeId,
-          p_bank_account: nextBank.bank_account,
-          p_bank_name: nextBank.bank_name,
-          p_bank_branch_code: nextBank.bank_branch_code,
-          p_account_type: nextBank.account_type,
-        })
-        if (bankErr) return { ok: false as const, message: bankErr.message }
-        return { ok: true as const, data: undefined }
-      },
-      prompt
-    )
-    if (!bankResult.ok) {
-      return {
-        ok: false,
-        message: `Profile saved. Banking was not updated: ${bankResult.message}`,
-      }
+    // HR saves bank details straight away (no password again, 2 Dec 2026); the database keeps an audit record.
+    const { error: bankErr } = await supabase.rpc('update_employee_banking', {
+      p_company_id: input.companyId,
+      p_employee_id: employeeId,
+      p_bank_account: nextBank.bank_account,
+      p_bank_name: nextBank.bank_name,
+      p_bank_branch_code: nextBank.bank_branch_code,
+      p_account_type: nextBank.account_type,
+    })
+    if (bankErr) {
+      return { ok: false, message: `Profile saved. Banking was not updated: ${bankErr.message}` }
     }
   }
 
