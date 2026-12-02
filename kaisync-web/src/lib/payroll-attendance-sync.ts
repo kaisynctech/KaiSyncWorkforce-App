@@ -8,7 +8,10 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { refreshPayslipFromAttendance } from '@/lib/payroll'
+import { generatePayrollPeriod, refreshPayslipFromAttendance } from '@/lib/payroll'
+
+/** Above this many changed payslips, the whole month is refreshed in chunks instead of one by one. */
+const MANY = 15
 
 type Pending = { id: string; employee_id: string; period_start: string; period_end: string }
 
@@ -48,6 +51,14 @@ export async function refreshChangedPayslips(
   opts?: { employeeId?: string; onProgress?: (done: number, total: number) => void },
 ): Promise<number> {
   const list = await changedPayslips(supabase, companyId, periodStart, opts?.employeeId)
+  if (list.length === 0) return 0
+  // Many changed: refresh the whole month in chunks, like the Generate button (much faster than one by one).
+  if (list.length > MANY) {
+    opts?.onProgress?.(0, list.length)
+    const r = await generatePayrollPeriod(supabase, companyId, list[0].period_start, list[0].period_end,
+      p => opts?.onProgress?.(Math.round((p.done / Math.max(p.total, 1)) * list.length), list.length))
+    return r.ok ? list.length : 0
+  }
   let done = 0
   for (const c of list) {
     const r = await refreshPayslipFromAttendance(supabase, companyId, c)
