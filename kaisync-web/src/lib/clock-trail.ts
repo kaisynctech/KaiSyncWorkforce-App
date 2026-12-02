@@ -12,6 +12,7 @@ const TRAIL_KEY = 'kf_clock_trail'
 const MAX_KEPT = 100
 
 export type ClockStep =
+  | 'opened'              // the app was opened (meta: which clock button was on the screen)
   | 'tap'                 // the worker pressed Clock in / Clock out
   | 'sent'                // saved on the server
   | 'already_clocked_in'  // server kept the earlier clock-in (no new one)
@@ -37,7 +38,7 @@ type TrailItem = {
 }
 
 const LEVEL: Record<ClockStep, TrailItem['level']> = {
-  tap: 'info', sent: 'info', already_clocked_in: 'info', saved_on_phone: 'warning', replay_sent: 'info',
+  opened: 'info', tap: 'info', sent: 'info', already_clocked_in: 'info', saved_on_phone: 'warning', replay_sent: 'info',
   blocked_leave: 'warning', blocked_absent: 'warning', blocked_location: 'warning', location_failed: 'warning',
   failed: 'error', replay_failed: 'error',
 }

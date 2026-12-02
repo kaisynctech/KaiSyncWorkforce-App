@@ -900,6 +900,31 @@ export default function EmployeeOverviewPage() {
     }
   }, [reminderAction, showClockCard, isClockedIn])
 
+  // "Opened the app": which clock button was on the screen (HR sees it in Attendance → Needs attention).
+  // Once when the page has loaded, and again when the app comes back to the front (at most every 10 minutes).
+  const openedAtRef = useRef(0)
+  useEffect(() => {
+    if (loading) return
+    const log = () => {
+      const companyId = companyIdRef.current
+      const employeeId = empIdRef.current
+      if (!companyId || !employeeId || Date.now() - openedAtRef.current < 10 * 60_000) return
+      openedAtRef.current = Date.now()
+      void logClockStep(createClient(), { companyId, employeeId, sessionToken: tokRef.current }, 'opened', {
+        employee_id: employeeId,
+        button: showClockCard ? clockButtonLabel() : 'hidden',
+        shown: showClockCard,
+        clocked_in: isClockedIn,
+        pending: isPending,
+      })
+    }
+    log()
+    const onVisible = () => { if (document.visibilityState === 'visible') log() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, showClockCard, isClockedIn])
+
   function clockButtonLabel(): string {
     if (isClockedIn) return 'Clock Out'
     if (isOnLeave) return 'On Leave'
