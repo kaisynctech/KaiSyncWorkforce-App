@@ -26,6 +26,7 @@ import {
   type CorrectAttendancePrefill,
 } from '@/components/attendance/CorrectAttendanceForm'
 import { AttendanceNote } from '@/components/attendance/AttendanceNote'
+import { NeedsAttention } from '@/components/attendance/NeedsAttention'
 import { enrichSessionsWithPlaceNames } from '@/lib/punch-address-enrich'
 import { resumeSameDayShift } from '@/lib/resume-shift'
 import { returnToWorkLabel, localISODate } from '@/lib/utils'
@@ -45,7 +46,7 @@ import {
 import type { TimePunch } from '@/types/database'
 
 type Preset = 'today' | 'week' | 'month' | 'all' | 'custom'
-type AttendanceView = 'attendance' | 'timesheet'
+type AttendanceView = 'attendance' | 'timesheet' | 'attention'
 
 type EmpRow = {
   id: string
@@ -230,6 +231,8 @@ export default function AttendancePage() {
   const [timeZone, setTimeZone] = useState('Africa/Johannesburg')
   const [resumeBusy, setResumeBusy] = useState<string | null>(null)
   const [correctPrefill, setCorrectPrefill] = useState<CorrectAttendancePrefill | null>(null)
+  const [attentionCount, setAttentionCount] = useState<number | null>(null)
+  const [scope, setScope] = useState<Set<string> | null>(null)
 
   function openCorrect(session: DisplaySession) {
     const day = toLocalDateStr(session.row.clockIn, timeZone)
@@ -281,6 +284,7 @@ export default function AttendancePage() {
     const scopeRes = await loadScopedEmployeeIds(supabase, member.companyId, member.employeeId)
     if (!scopeRes.ok) { setError(scopeRes.message); setLoading(false); return }
     scopedIdsRef.current = scopeRes.seesAll ? null : scopeRes.ids
+    setScope(scopedIdsRef.current)
 
     companyIdRef.current = member.companyId
     setCompanyId(member.companyId)
@@ -573,9 +577,10 @@ export default function AttendancePage() {
               tabs={[
                 { id: 'attendance', label: 'Attendance', match: null, idle: 'border-blue-200 text-blue-700 hover:bg-blue-50', active: 'bg-blue-600 text-white border-blue-600' },
                 { id: 'timesheet', label: 'Timesheet', match: null, idle: 'border-slate-200 text-slate-700 hover:bg-slate-50', active: 'bg-slate-700 text-white border-slate-700' },
+                { id: 'attention', label: 'Needs attention', match: null, idle: 'border-red-200 text-red-700 hover:bg-red-50', active: 'bg-red-600 text-white border-red-600' },
               ]}
               value={view}
-              counts={{}}
+              counts={attentionCount ? { attention: attentionCount } : {}}
               onChange={id => setView(id as AttendanceView)}
             />
           </div>
@@ -634,6 +639,19 @@ export default function AttendancePage() {
               }
             }}
           />
+        </div>
+      )}
+
+      {/* Always mounted (hidden on other tabs) so the tab shows how many need fixing. */}
+      {companyId && (
+        <div className={view === 'attention' ? '' : 'hidden'}>
+        <NeedsAttention
+          companyId={companyId}
+          timeZone={timeZone}
+          scope={scope}
+          onCount={setAttentionCount}
+          onCorrect={p => { setCorrectPrefill(p); setView('timesheet') }}
+        />
         </div>
       )}
 
