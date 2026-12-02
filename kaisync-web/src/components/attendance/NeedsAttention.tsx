@@ -471,7 +471,7 @@ export function NeedsAttention({
                 return (
                   <tr key={r.key} className="border-b border-divider last:border-0 align-top">
                     <td className={TD}>
-                      <span className="font-semibold text-text-primary">{r.person.name} {r.person.surname}</span>
+                      <Link href={`/dashboard/employees/${r.person.id}`} className="font-semibold text-text-primary hover:text-primary hover:underline">{r.person.name} {r.person.surname}</Link>
                       {r.person.employee_number && <span className="block text-[10px] text-text-secondary font-mono">{r.person.employee_number}</span>}
                     </td>
                     <td className={`${TD} text-text-primary`}>{dayLabel(r.day)}</td>
