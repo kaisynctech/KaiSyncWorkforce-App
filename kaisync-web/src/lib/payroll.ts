@@ -310,6 +310,39 @@ export async function generatePayrollPeriod(
   return { ok: true, data: { generated, updated, skipped, errors } }
 }
 
+/**
+ * Works one person's pending payslip out again from their attendance, the same way "Generate" does
+ * (it keeps HR's own edits to the payslip lines). The payroll server goes through active people in id order,
+ * so asking for one person at their place in that order refreshes only them.
+ */
+export async function refreshPayslipFromAttendance(
+  supabase: SupabaseClient,
+  companyId: string,
+  pay: { employee_id: string; period_start: string; period_end: string },
+): Promise<PayrollResult<boolean>> {
+  const { count, error } = await supabase
+    .from('employees')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('is_active', true)
+    .lt('id', pay.employee_id)
+  if (error) return { ok: false, message: error.message }
+  const result = await callPayrollGenerateFunction(supabase, {
+    company_id: companyId,
+    action: 'generate',
+    period_start: pay.period_start,
+    period_end: pay.period_end,
+    offset: count ?? 0,
+    limit: 1,
+  })
+  if (!result.ok) {
+    // A locked month is never changed: that is expected, not a failure.
+    if (/locked/i.test(result.message)) return { ok: true, data: false }
+    return result
+  }
+  return { ok: true, data: Number(result.data.updated ?? 0) > 0 }
+}
+
 /** After pay or bank details change on the employee, refresh this month's pending payslip from that record. */
 export async function refreshCurrentPendingPayslip(
   supabase: SupabaseClient,
@@ -320,7 +353,7 @@ export async function refreshCurrentPendingPayslip(
   const month = calendarMonthBounds(`${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`)
   const { data, error } = await supabase
     .from('payment_approvals')
-    .select('id')
+    .select('id, employee_id, period_start, period_end')
     .eq('company_id', companyId)
     .eq('employee_id', employeeId)
     .eq('status', 'pending')
@@ -329,7 +362,8 @@ export async function refreshCurrentPendingPayslip(
     .limit(1)
     .maybeSingle()
   if (error || !data?.id) return
-  await recalculatePayslip(supabase, companyId, data.id)
+  // Same refresh as Generate, so HR's own edits to the payslip lines are kept (recalculate used to drop them).
+  await refreshPayslipFromAttendance(supabase, companyId, data as { employee_id: string; period_start: string; period_end: string })
 }
 
 export async function recalculatePayslip(

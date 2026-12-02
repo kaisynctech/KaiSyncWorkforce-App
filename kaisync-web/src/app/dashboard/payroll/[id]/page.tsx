@@ -7,6 +7,8 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Toggle } from '@/components/Toggle'
+import { NeedsAttention } from '@/components/attendance/NeedsAttention'
+import { refreshChangedPayslips } from '@/lib/payroll-attendance-sync'
 import { approvePaymentRun, releasePayslipToEmployee, savePayslipLines, type PayslipLineAmounts } from '@/lib/payroll'
 import {
   parseExtraLines,
@@ -84,7 +86,7 @@ const PAYSLIP_COLORS: Record<string, { bg: string; fg: string }> = {
 }
 const PAYSLIP_TEMPLATE_SELECT = SHIFT_TEMPLATE_NAMED_SELECT
 
-type SlipTab = 'pay' | 'timesheet' | 'schedule'
+type SlipTab = 'pay' | 'timesheet' | 'schedule' | 'attention'
 
 function clockRange(start?: string | null, end?: string | null): string | null {
   if (!start || !end) return null
@@ -350,6 +352,10 @@ export default function PayslipDetailPage() {
   const [daysError, setDaysError] = useState<string | null>(null)
   const [templateLabel, setTemplateLabel] = useState<string | null>(null)
   const [slipTab, setSlipTab] = useState<SlipTab>('pay')
+  // Payroll follows attendance: a pending payslip is worked out again when its attendance changed since.
+  const attendanceCheckedRef = useRef(false)
+  const [payUpdatedNote, setPayUpdatedNote] = useState(false)
+  const [attentionCount, setAttentionCount] = useState(0)
   const [daysPerWeek, setDaysPerWeek] = useState(5)
   const [dateOfBirth, setDateOfBirth] = useState<string | null>(null)
   /** Pension and medical aid lower PAYE (2026/27). Without them the page used to put back the higher PAYE. */
@@ -629,6 +635,12 @@ export default function PayslipDetailPage() {
       working_days:         number | null
     }
     setPayment(p)
+    if (p.status === 'pending' && p.period_start && !attendanceCheckedRef.current) {
+      attendanceCheckedRef.current = true
+      void refreshChangedPayslips(supabase, p.company_id, p.period_start, { employeeId: p.employee_id }).then(n => {
+        if (n > 0) { setPayUpdatedNote(true); void load() }
+      })
+    }
     setDeductionLines(p.deductions_breakdown ?? [])
     setAuditEntries(p.audit_log ?? [])
 
@@ -1241,6 +1253,11 @@ export default function PayslipDetailPage() {
     setReleasing(true)
     setErrorMsg(null)
     const supabase = createClient()
+    if (payment.status === 'pending' && attentionCount > 0
+      && !window.confirm(`${attentionCount} day${attentionCount === 1 ? '' : 's'} in this pay period still need fixing (missed clock-ins or clock-outs). Approve anyway?`)) {
+      setReleasing(false)
+      return
+    }
     if (payment.status === 'pending') {
       const approved = await approvePaymentRun(supabase, payment.company_id, payment.id, {
         promptPassword: () => promptStepUpPassword('Re-enter your password to release this payslip. This opens a 15-minute verification window.'),
@@ -1435,6 +1452,7 @@ export default function PayslipDetailPage() {
               ['pay', 'Payslip'],
               ['timesheet', 'Timesheet'],
               ['schedule', 'Schedule'],
+              ['attention', attentionCount > 0 ? `Needs attention (${attentionCount})` : 'Needs attention'],
             ] as const).map(([id, label]) => (
               <button
                 key={id}
@@ -1462,6 +1480,29 @@ export default function PayslipDetailPage() {
 
         {errorMsg && (
           <p className="text-error text-[13px]">{errorMsg}</p>
+        )}
+        {payUpdatedNote && (
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12.5px] text-emerald-800">Attendance changed since this payslip was worked out: the pay has been updated (your own changes to the lines are kept).</p>
+        )}
+        {payment.status === 'pending' && attentionCount > 0 && slipTab !== 'attention' && (
+          <button type="button" onClick={() => setSlipTab('attention')} className="w-full text-left rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-800">
+            <b>{attentionCount} day{attentionCount === 1 ? '' : 's'} in this pay period still need{attentionCount === 1 ? 's' : ''} fixing</b> (missed clock-ins or clock-outs). Tap to see and fix them.
+          </button>
+        )}
+
+        {payment.employee_id && payment.period_start && payment.period_end && (
+          <div className={slipTab === 'attention' ? '' : 'hidden'}>
+            <NeedsAttention
+              companyId={payment.company_id}
+              timeZone={companyTimezone}
+              scope={null}
+              fixedEmployeeId={payment.employee_id}
+              fixedRange={{ from: payment.period_start, to: payment.period_end }}
+              active={slipTab === 'attention'}
+              onCount={setAttentionCount}
+              onCorrect={fix => router.push(`/dashboard/attendance?fix=${encodeURIComponent(JSON.stringify(fix))}`)}
+            />
+          </div>
         )}
 
         <div className={slipTab === 'pay' ? 'space-y-4' : 'hidden print:block print:space-y-4'}>

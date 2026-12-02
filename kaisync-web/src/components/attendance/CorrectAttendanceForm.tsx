@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { syncPayslipForDay } from '@/lib/payroll-attendance-sync'
 import { manualTimesheetIsOvernight } from '@/lib/manual-timesheet'
 import {
   submitHrCorrectAttendance,
@@ -94,6 +95,8 @@ export function CorrectAttendanceForm({
       )
     }
     setReason('')
+    // Pay follows attendance: refresh this person's pending payslip for that month (keeps HR's edits).
+    void syncPayslipForDay(supabase, companyId, pickedId, workDate)
     onSaved(workDate)
   }
 

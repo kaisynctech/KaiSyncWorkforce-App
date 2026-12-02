@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { syncPayslipForDay } from '@/lib/payroll-attendance-sync'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { MONEY_TH, MONEY_TD, StatusFilterTabs } from '@/components/ui/StatusFilterTabs'
 import { ResetFiltersButton, StatusHeaderFilter, TextHeaderFilter, matchText, statusTab } from '@/components/ui/MoneyListFilters'
@@ -166,6 +167,191 @@ const STATUS_TABS = [
 ]
 const STATUS_OPTIONS = (Object.keys(KIND_LABEL) as Kind[]).map(k => ({ id: k, label: KIND_LABEL[k] }))
 
+export type AttentionInput = {
+  people: Person[]; shifts: Map<string, AttentionShift>; punches: Punch[]; leaves: Leave[]; marks: Mark[]
+  approvals: Approval[]; sent: Sent[]; reminders: Map<string, ReminderRow>; remindersReady: boolean
+  from: string; to: string; today: { date: string; minutes: number }; timeZone: string
+}
+
+/** One row per employee per day with what's wrong (shared by Needs attention and Payroll). */
+export function buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, from, to, today, timeZone }: AttentionInput): Row[] {
+  const byPersonDay = new Map<string, Punch[]>()
+  const lastBefore = new Map<string, Punch>()
+  for (const p of punches) {
+    const d = zoned(new Date(p.date_time), timeZone).date
+    const k = `${p.employee_id}|${d}`
+    const list = byPersonDay.get(k) ?? []
+    list.push(p)
+    byPersonDay.set(k, list)
+    if (d < from) lastBefore.set(p.employee_id, p)
+  }
+  const apByOut = new Map<string, Approval>()
+  for (const a of approvals) apByOut.set(`${a.employee_id}|${a.day}`, a)
+  const leaveOn = (id: string, d: string) => leaves.find(l => l.employee_id === id && l.start_date <= d && l.end_date >= d) ?? null
+  const markOn = (id: string, d: string) => marks.find(m => m.employee_id === id && m.day === d) ?? null
+  const reminded = (id: string, d: string, prefix: string) => sent
+    .filter(s => s.employee_id === id && s.day === d && s.kind.startsWith(prefix))
+    .map(s => new Date(s.sent_at).toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }))
+
+  const out: Row[] = []
+  for (const person of people) {
+    const shift = person.shift_template_id ? shifts.get(person.shift_template_id) ?? null : null
+    // Still clocked in from a day before these dates: show that day too, so it isn't missed.
+    const prev = lastBefore.get(person.id)
+    if (prev && prev.type === 'in') {
+      const d = zoned(new Date(prev.date_time), timeZone)
+      out.push({ key: `${person.id}|${d.date}`, person, shift, day: d.date, kind: 'no_out', inAt: prev.date_time, outAt: null, lateMin: 0,
+        detail: 'never clocked out', approval: null, prefill: { employeeId: person.id, workDate: d.date, timeIn: clock(d.minutes), mode: 'out_only' } })
+    }
+    for (const day of daysBetween(from, to)) {
+      if (day > today.date) continue
+      const list = byPersonDay.get(`${person.id}|${day}`) ?? []
+      const hours = hoursOn(shift, weekdayOf(day))
+      const ins = list.filter(p => p.type === 'in')
+      const outs = list.filter(p => p.type === 'out')
+      const firstIn = ins[0] ?? null
+      const last = list[list.length - 1] ?? null
+      const ap = apByOut.get(`${person.id}|${day}`) ?? null
+      const lv = leaveOn(person.id, day)
+      const mk = markOn(person.id, day)
+      const inMin = firstIn ? zoned(new Date(firstIn.date_time), timeZone).minutes : null
+      const lateMin = hours && inMin != null ? Math.max(0, inMin - hours.start) : 0
+      const base = { key: `${person.id}|${day}`, person, shift, day, approval: ap, lateMin,
+        inAt: firstIn?.date_time ?? null, outAt: last && last.type === 'out' ? last.date_time : (outs[outs.length - 1]?.date_time ?? null) }
+      const isToday = day === today.date
+
+      if (!list.length) {
+        if (lv) { out.push({ ...base, kind: 'leave', detail: (lv.leave_type ?? 'leave').replace(/_/g, ' '), prefill: {} }); continue }
+        if (mk) { out.push({ ...base, kind: 'off', detail: mk.note ?? 'marked off by HR', prefill: {} }); continue }
+        if (!hours) continue   // not a working day for them
+        if (isToday && today.minutes < hours.start + GRACE_MIN) {
+          out.push({ ...base, kind: 'not_started', detail: `shift starts ${clock(hours.start)}`, prefill: {} }); continue
+        }
+        const r = reminded(person.id, day, 'not_in')
+        const rem = reminders.get(person.id)
+        out.push({
+          ...base, kind: isToday ? 'not_in' : 'absent',
+          detail: `shift ${isToday ? 'started' : 'was'} ${clock(hours.start)}${r.length ? ` · reminded ${r.join(', ')}` : remindersReady && (!rem || rem.phones === 0) ? ' · reminders off' : ''}`,
+          prefill: { employeeId: person.id, workDate: day, timeIn: clock(hours.start), mode: 'in_only' },
+        })
+        continue
+      }
+
+      if (ap && ap.status === 'waiting') {
+        out.push({
+          ...base, kind: 'approve', outAt: null,
+          detail: ap.worker_time ? `forgot to clock out · says ${hhmm(ap.worker_time)}${ap.worker_reason ? `: "${ap.worker_reason}"` : ''}` : 'closed at midnight · no time given yet',
+          prefill: {},
+        })
+        continue
+      }
+      if (last && last.type === 'in') {
+        if (!isToday) {
+          out.push({ ...base, kind: 'no_out', outAt: null, detail: 'never clocked out',
+            prefill: { employeeId: person.id, workDate: day, timeIn: clock(inMin ?? 0), mode: 'out_only' } })
+          continue
+        }
+        const expected = hours && inMin != null ? Math.max(hours.end, inMin + (hours.end - hours.start)) : null
+        const rem = reminders.get(person.id)
+        if (expected != null && today.minutes >= expected + GRACE_MIN && !rem?.still_working) {
+          const r = reminded(person.id, day, 'still_in')
+          out.push({ ...base, kind: 'still_in', outAt: null,
+            detail: `expected out ${clock(expected)}${r.length ? ` · reminded ${r.join(', ')}` : ''}`,
+            prefill: { employeeId: person.id, workDate: day, timeIn: clock(inMin ?? 0), timeOut: clock(Math.min(today.minutes, 1439)), mode: 'out_only' } })
+        } else {
+          out.push({ ...base, kind: 'working', outAt: null, detail: rem?.still_working ? 'still working (overtime)' : 'clocked in', prefill: {} })
+        }
+        continue
+      }
+      out.push({ ...base, kind: 'done', detail: ap?.status === 'approved' ? `finish time approved (${hhmm(ap.approved_time)})` : '', prefill: {} })
+    }
+  }
+  return out
+}
+
+/** Every row of a query, 1,000 at a time (the server sends at most 1,000 per request). */
+async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<{ data: T[]; error: string | null }> {
+  const out: T[] = []
+  for (let from = 0; from < 200_000; from += 1000) {
+    const { data, error } = await page(from, from + 999)
+    if (error) return { data: out, error: error.message }
+    const rows = (data ?? []) as T[]
+    out.push(...rows)
+    if (rows.length < 1000) break
+  }
+  return { data: out, error: null }
+}
+
+export type AttentionData = {
+  error: string | null
+  people: Person[]; shifts: Map<string, AttentionShift>; punches: Punch[]; leaves: Leave[]; marks: Mark[]
+  approvals: Approval[]; sent: Sent[]; reminders: Map<string, ReminderRow>; remindersReady: boolean
+  settings: ReminderSettings | null
+}
+
+/** Everything Needs attention needs for these dates (optionally one person). Shared with Payroll. */
+export async function loadAttentionData(
+  supabase: ReturnType<typeof createClient>,
+  companyId: string,
+  from: string,
+  to: string,
+  opts?: { scope?: Set<string> | null; employeeId?: string },
+): Promise<AttentionData> {
+  const one = opts?.employeeId
+  // Punches from the day before (a shift still open from then) to the day after (UTC edges).
+  const since = new Date(`${addDays(from, -1)}T00:00:00Z`).toISOString()
+  const until = new Date(`${addDays(to, 1)}T23:59:59Z`).toISOString()
+  const people = () => { let q = supabase.from('employees').select('id, name, surname, employee_number, shift_template_id').eq('company_id', companyId).eq('is_active', true); if (one) q = q.eq('id', one); return q }
+  const punchQ = (a: number, b: number) => { let q = supabase.from('time_punches').select('id, employee_id, type, date_time, notes, address').eq('company_id', companyId).gte('date_time', since).lte('date_time', until); if (one) q = q.eq('employee_id', one); return q.order('date_time', { ascending: true }).order('id').range(a, b) }
+  const leaveQ = () => { let q = supabase.from('leave_requests').select('employee_id, start_date, end_date, leave_type').eq('company_id', companyId).eq('status', 'approved').lte('start_date', to).gte('end_date', from); if (one) q = q.eq('employee_id', one); return q }
+  const markQ = () => { let q = supabase.from('attendance_day_marks').select('employee_id, day, note').eq('company_id', companyId).eq('kind', 'off').gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
+  const apQ = () => { let q = supabase.from('attendance_approvals').select('id, employee_id, day, in_punch_id, worker_time, worker_reason, status, approved_time').eq('company_id', companyId).gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
+  const sentQ = () => { let q = supabase.from('clock_reminders_sent').select('employee_id, day, kind, sent_at, phones, delivered').eq('company_id', companyId).gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
+  const [emp, sh, pu, lv, off, ap, rem, se, st] = await Promise.all([
+    fetchAll<Person>((a, b) => people().order('id').range(a, b)),
+    supabase.from('employee_shift_templates').select(SHIFT_COLS).eq('company_id', companyId),
+    fetchAll<Punch>(punchQ),
+    fetchAll<Leave>((a, b) => leaveQ().range(a, b)),
+    fetchAll<Mark>((a, b) => markQ().range(a, b)),
+    fetchAll<Approval>((a, b) => apQ().range(a, b)),
+    supabase.rpc('hr_reminder_status', { p_company_id: companyId }),
+    fetchAll<Sent>((a, b) => sentQ().range(a, b)),
+    supabase.from('clock_reminder_settings').select('enabled, first_after_min, second_after_min, still_after_min, repeat_min, close_at_midnight').eq('company_id', companyId).maybeSingle(),
+  ])
+  const error = emp.error || sh.error?.message || pu.error || lv.error || off.error || null
+  const scope = opts?.scope ?? null
+  return {
+    error,
+    people: emp.data.filter(p => !scope || scope.has(p.id)).sort((a, b) => `${a.name} ${a.surname}`.localeCompare(`${b.name} ${b.surname}`)),
+    shifts: new Map(((sh.data ?? []) as AttentionShift[]).map(s => [s.id, s])),
+    punches: pu.data,
+    leaves: lv.data,
+    marks: off.data,
+    approvals: ap.error ? [] : ap.data,
+    sent: se.error ? [] : se.data,
+    reminders: rem.error ? new Map() : new Map(((rem.data ?? []) as ReminderRow[]).map(r => [r.employee_id, r])),
+    remindersReady: !rem.error,
+    settings: st.error ? null : ((st.data as ReminderSettings | null) ?? { enabled: false, first_after_min: 15, second_after_min: 60, still_after_min: 15, repeat_min: 60, close_at_midnight: false }),
+  }
+}
+
+/** How many days need fixing per person for these dates (Payroll list and payslip). */
+export async function loadAttentionCounts(
+  supabase: ReturnType<typeof createClient>,
+  companyId: string,
+  from: string,
+  to: string,
+  timeZone: string,
+  employeeId?: string,
+): Promise<Map<string, number>> {
+  const d = await loadAttentionData(supabase, companyId, from, to, { employeeId })
+  const today = zoned(new Date(), timeZone)
+  const rows = buildAttentionRows({ ...d, from, to: to > today.date ? today.date : to, today, timeZone })
+  const out = new Map<string, number>()
+  for (const r of rows) if (ATTENTION.includes(r.kind)) out.set(r.person.id, (out.get(r.person.id) ?? 0) + 1)
+  return out
+}
+
 export function NeedsAttention({
   companyId,
   timeZone,
@@ -173,6 +359,8 @@ export function NeedsAttention({
   onCorrect,
   onCount,
   active = true,
+  fixedEmployeeId,
+  fixedRange,
 }: {
   companyId: string
   timeZone: string
@@ -182,6 +370,9 @@ export function NeedsAttention({
   onCount?: (n: number) => void
   /** True while the tab is showing: it reloads when opened. */
   active?: boolean
+  /** Payslip: only this person, only these dates (no date buttons or search). */
+  fixedEmployeeId?: string
+  fixedRange?: { from: string; to: string }
 }) {
   const [now, setNow] = useState(() => new Date())
   const today = zoned(now, timeZone)
@@ -194,7 +385,9 @@ export function NeedsAttention({
   const [remCol, setRemCol] = useState<string[]>([])
   const [shown, setShown] = useState(PAGE)
 
-  const { from, to } = presetRange(preset, today.date, custom)
+  const picked = presetRange(preset, today.date, custom)
+  const from = fixedRange ? fixedRange.from : picked.from
+  const to = fixedRange ? (fixedRange.to > today.date ? today.date : fixedRange.to) : picked.to
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -217,43 +410,21 @@ export function NeedsAttention({
 
   const load = useCallback(async () => {
     setError(null)
-    const supabase = createClient()
-    // Punches from the day before (a shift still open from then) to the day after (UTC edges).
-    const since = new Date(`${addDays(from, -1)}T00:00:00Z`).toISOString()
-    const until = new Date(`${addDays(to, 1)}T23:59:59Z`).toISOString()
-    const [emp, sh, pu, lv, off, ap] = await Promise.all([
-      supabase.from('employees').select('id, name, surname, employee_number, shift_template_id').eq('company_id', companyId).eq('is_active', true),
-      supabase.from('employee_shift_templates').select(SHIFT_COLS).eq('company_id', companyId),
-      supabase.from('time_punches').select('id, employee_id, type, date_time, notes, address').eq('company_id', companyId)
-        .gte('date_time', since).lte('date_time', until).order('date_time', { ascending: true }).limit(20000),
-      supabase.from('leave_requests').select('employee_id, start_date, end_date, leave_type').eq('company_id', companyId).eq('status', 'approved').lte('start_date', to).gte('end_date', from),
-      supabase.from('attendance_day_marks').select('employee_id, day, note').eq('company_id', companyId).eq('kind', 'off').gte('day', from).lte('day', to),
-      supabase.from('attendance_approvals').select('id, employee_id, day, in_punch_id, worker_time, worker_reason, status, approved_time').eq('company_id', companyId).gte('day', from).lte('day', to),
-    ])
-    const err = emp.error?.message || sh.error?.message || pu.error?.message || lv.error?.message || off.error?.message
-    if (err) { setError(err); setLoading(false); return }
-    setPeople(((emp.data ?? []) as Person[]).filter(p => !scope || scope.has(p.id))
-      .sort((a, b) => `${a.name} ${a.surname}`.localeCompare(`${b.name} ${b.surname}`)))
-    setShifts(new Map(((sh.data ?? []) as AttentionShift[]).map(s => [s.id, s])))
-    setPunches((pu.data ?? []) as Punch[])
-    setLeaves((lv.data ?? []) as Leave[])
-    setMarks((off.data ?? []) as Mark[])
-    setApprovals(ap.error ? [] : (ap.data ?? []) as Approval[])
-    // Reminders: shown when the database has them (missing = not switched on yet).
-    const [rem, se, st] = await Promise.all([
-      supabase.rpc('hr_reminder_status', { p_company_id: companyId }),
-      supabase.from('clock_reminders_sent').select('employee_id, day, kind, sent_at, phones, delivered').eq('company_id', companyId).gte('day', from).lte('day', to),
-      supabase.from('clock_reminder_settings').select('enabled, first_after_min, second_after_min, still_after_min, repeat_min, close_at_midnight').eq('company_id', companyId).maybeSingle(),
-    ])
-    if (!rem.error) {
-      setReminders(new Map(((rem.data ?? []) as ReminderRow[]).map(r => [r.employee_id, r])))
-      setRemindersReady(true)
-    }
-    setSent(se.error ? [] : (se.data ?? []) as Sent[])
-    if (!st.error) setSettings((st.data as ReminderSettings | null) ?? { enabled: false, first_after_min: 15, second_after_min: 60, still_after_min: 15, repeat_min: 60, close_at_midnight: false })
+    const d = await loadAttentionData(createClient(), companyId, from, to, { scope, employeeId: fixedEmployeeId })
+    if (d.error) { setError(d.error); setLoading(false); return }
+    setPeople(d.people)
+    setShifts(d.shifts)
+    setPunches(d.punches)
+    setLeaves(d.leaves)
+    setMarks(d.marks)
+    setApprovals(d.approvals)
+    setReminders(d.reminders)
+    setRemindersReady(d.remindersReady)
+    setSent(d.sent)
+    if (d.settings) setSettings(d.settings)
     setNow(new Date())
     setLoading(false)
-  }, [companyId, scope, from, to])
+  }, [companyId, scope, from, to, fixedEmployeeId])
 
   useEffect(() => { void load() }, [load])
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -263,104 +434,13 @@ export function NeedsAttention({
     return () => window.clearInterval(timer)
   }, [load])
 
-  const rows = useMemo<Row[]>(() => {
-    const byPersonDay = new Map<string, Punch[]>()
-    const lastBefore = new Map<string, Punch>()
-    for (const p of punches) {
-      const d = zoned(new Date(p.date_time), timeZone).date
-      const k = `${p.employee_id}|${d}`
-      const list = byPersonDay.get(k) ?? []
-      list.push(p)
-      byPersonDay.set(k, list)
-      if (d < from) lastBefore.set(p.employee_id, p)
-    }
-    const apByOut = new Map<string, Approval>()
-    for (const a of approvals) apByOut.set(`${a.employee_id}|${a.day}`, a)
-    const leaveOn = (id: string, d: string) => leaves.find(l => l.employee_id === id && l.start_date <= d && l.end_date >= d) ?? null
-    const markOn = (id: string, d: string) => marks.find(m => m.employee_id === id && m.day === d) ?? null
-    const reminded = (id: string, d: string, prefix: string) => sent
-      .filter(s => s.employee_id === id && s.day === d && s.kind.startsWith(prefix))
-      .map(s => new Date(s.sent_at).toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }))
-
-    const out: Row[] = []
-    for (const person of people) {
-      const shift = person.shift_template_id ? shifts.get(person.shift_template_id) ?? null : null
-      // Still clocked in from a day before these dates: show that day too, so it isn't missed.
-      const prev = lastBefore.get(person.id)
-      if (prev && prev.type === 'in') {
-        const d = zoned(new Date(prev.date_time), timeZone)
-        out.push({ key: `${person.id}|${d.date}`, person, shift, day: d.date, kind: 'no_out', inAt: prev.date_time, outAt: null, lateMin: 0,
-          detail: 'never clocked out', approval: null, prefill: { employeeId: person.id, workDate: d.date, timeIn: clock(d.minutes), mode: 'out_only' } })
-      }
-      for (const day of daysBetween(from, to)) {
-        if (day > today.date) continue
-        const list = byPersonDay.get(`${person.id}|${day}`) ?? []
-        const hours = hoursOn(shift, weekdayOf(day))
-        const ins = list.filter(p => p.type === 'in')
-        const outs = list.filter(p => p.type === 'out')
-        const firstIn = ins[0] ?? null
-        const last = list[list.length - 1] ?? null
-        const ap = apByOut.get(`${person.id}|${day}`) ?? null
-        const lv = leaveOn(person.id, day)
-        const mk = markOn(person.id, day)
-        const inMin = firstIn ? zoned(new Date(firstIn.date_time), timeZone).minutes : null
-        const lateMin = hours && inMin != null ? Math.max(0, inMin - hours.start) : 0
-        const base = { key: `${person.id}|${day}`, person, shift, day, approval: ap, lateMin,
-          inAt: firstIn?.date_time ?? null, outAt: last && last.type === 'out' ? last.date_time : (outs[outs.length - 1]?.date_time ?? null) }
-        const isToday = day === today.date
-
-        if (!list.length) {
-          if (lv) { out.push({ ...base, kind: 'leave', detail: (lv.leave_type ?? 'leave').replace(/_/g, ' '), prefill: {} }); continue }
-          if (mk) { out.push({ ...base, kind: 'off', detail: mk.note ?? 'marked off by HR', prefill: {} }); continue }
-          if (!hours) continue   // not a working day for them
-          if (isToday && today.minutes < hours.start + GRACE_MIN) {
-            out.push({ ...base, kind: 'not_started', detail: `shift starts ${clock(hours.start)}`, prefill: {} }); continue
-          }
-          const r = reminded(person.id, day, 'not_in')
-          const rem = reminders.get(person.id)
-          out.push({
-            ...base, kind: isToday ? 'not_in' : 'absent',
-            detail: `shift ${isToday ? 'started' : 'was'} ${clock(hours.start)}${r.length ? ` · reminded ${r.join(', ')}` : remindersReady && (!rem || rem.phones === 0) ? ' · reminders off' : ''}`,
-            prefill: { employeeId: person.id, workDate: day, timeIn: clock(hours.start), mode: 'in_only' },
-          })
-          continue
-        }
-
-        if (ap && ap.status === 'waiting') {
-          out.push({
-            ...base, kind: 'approve', outAt: null,
-            detail: ap.worker_time ? `forgot to clock out · says ${hhmm(ap.worker_time)}${ap.worker_reason ? `: "${ap.worker_reason}"` : ''}` : 'closed at midnight · no time given yet',
-            prefill: {},
-          })
-          continue
-        }
-        if (last && last.type === 'in') {
-          if (!isToday) {
-            out.push({ ...base, kind: 'no_out', outAt: null, detail: 'never clocked out',
-              prefill: { employeeId: person.id, workDate: day, timeIn: clock(inMin ?? 0), mode: 'out_only' } })
-            continue
-          }
-          const expected = hours && inMin != null ? Math.max(hours.end, inMin + (hours.end - hours.start)) : null
-          const rem = reminders.get(person.id)
-          if (expected != null && today.minutes >= expected + GRACE_MIN && !rem?.still_working) {
-            const r = reminded(person.id, day, 'still_in')
-            out.push({ ...base, kind: 'still_in', outAt: null,
-              detail: `expected out ${clock(expected)}${r.length ? ` · reminded ${r.join(', ')}` : ''}`,
-              prefill: { employeeId: person.id, workDate: day, timeIn: clock(inMin ?? 0), timeOut: clock(Math.min(today.minutes, 1439)), mode: 'out_only' } })
-          } else {
-            out.push({ ...base, kind: 'working', outAt: null, detail: rem?.still_working ? 'still working (overtime)' : 'clocked in', prefill: {} })
-          }
-          continue
-        }
-        out.push({ ...base, kind: 'done', detail: ap?.status === 'approved' ? `finish time approved (${hhmm(ap.approved_time)})` : '', prefill: {} })
-      }
-    }
-    return out
-  }, [people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, from, to, today.date, today.minutes, timeZone])
+  const rows = useMemo<Row[]>(() => buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, from, to, today, timeZone }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, from, to, today.date, today.minutes, timeZone])
 
   // The tab's number: what needs fixing today (whatever dates are being looked at).
   useEffect(() => {
-    if (from === today.date && to === today.date) setTodayCount(rows.filter(r => ATTENTION.includes(r.kind)).length)
+    if (fixedRange || (from === today.date && to === today.date)) setTodayCount(rows.filter(r => ATTENTION.includes(r.kind)).length)
   }, [rows, from, to, today.date])
   useEffect(() => { if (todayCount != null) onCount?.(todayCount) }, [todayCount, onCount])
 
@@ -398,9 +478,11 @@ export function NeedsAttention({
   }
   async function approve(a: Approval, time: string) {
     setBusy(a.id)
-    const { error: e } = await createClient().rpc('hr_approve_finish_time', { p_approval_id: a.id, p_time: time || null })
+    const supabase = createClient()
+    const { error: e } = await supabase.rpc('hr_approve_finish_time', { p_approval_id: a.id, p_time: time || null })
     setBusy(null)
     if (e) { setError(e.message); return }
+    void syncPayslipForDay(supabase, companyId, a.employee_id, a.day)
     await load()
   }
 
@@ -414,7 +496,7 @@ export function NeedsAttention({
     <div className="space-y-2.5">
       {error && <p className="text-error text-[13px]">{error}</p>}
 
-      <div className="flex items-center gap-1.5 flex-wrap">
+      {!fixedRange && <div className="flex items-center gap-1.5 flex-wrap">
         {PRESETS.map(p => (
           <button key={p.id} type="button" onClick={() => setPreset(p.id)}
             className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold ${preset === p.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-surface border-border text-text-primary hover:bg-background'}`}>
@@ -429,14 +511,14 @@ export function NeedsAttention({
           </span>
         )}
         {preset !== 'custom' && <span className="text-[11px] text-text-secondary ml-1">{from === to ? dayLabel(from) : `${dayLabel(from)} – ${dayLabel(to)}`}</span>}
-      </div>
+      </div>}
 
       <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 h-8 px-2 bg-surface border border-border rounded-sm flex-1 min-w-[180px] max-w-xs">
+        {!fixedEmployeeId && <div className="flex items-center gap-1.5 h-8 px-2 bg-surface border border-border rounded-sm flex-1 min-w-[180px] max-w-xs">
           <span className="material-icons text-text-disabled text-[16px]">search</span>
           <input type="search" placeholder="Search employee name or number…" value={search} onChange={e => setSearch(e.target.value)}
             className="flex-1 min-w-0 text-[12px] text-text-primary placeholder:text-text-disabled bg-transparent focus:outline-none" />
-        </div>
+        </div>}
         <StatusFilterTabs tabs={STATUS_TABS} value={tab} counts={counts} onChange={setTab} />
         <ResetFiltersButton disabled={!filtersOn} onReset={reset} />
       </div>
@@ -546,7 +628,7 @@ export function NeedsAttention({
         </button>
       )}
 
-      {settings && (
+      {settings && !fixedEmployeeId && (
         <div className="flex items-center justify-between gap-2 bg-surface rounded-lg border border-divider px-3 py-2">
           <p className="text-[11.5px] text-text-primary">
             <b>Clock reminders:</b>{' '}

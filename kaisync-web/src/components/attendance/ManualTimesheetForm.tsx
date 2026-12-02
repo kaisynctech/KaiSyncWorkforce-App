@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { syncPayslipForDay } from '@/lib/payroll-attendance-sync'
 import { manualTimesheetIsOvernight, submitManualTimesheet } from '@/lib/manual-timesheet'
 
 export type TimesheetEmployee = {
@@ -58,6 +59,8 @@ export function ManualTimesheetForm({
     }
     setSaved(`Saved ${workDate}, ${timeIn} to ${timeOut}${manualTimesheetIsOvernight(timeIn, timeOut) ? ' the next day' : ''}.`)
     setNotes('')
+    // Pay follows attendance: refresh this person's pending payslip for that month (keeps HR's edits).
+    void syncPayslipForDay(supabase, companyId, targetId, workDate)
     onSaved(workDate)
   }
 

@@ -288,6 +288,14 @@ export default function AttendancePage() {
 
     companyIdRef.current = member.companyId
     setCompanyId(member.companyId)
+    // From a payslip's Needs attention: open the Correct form already filled in (?fix={...}).
+    try {
+      const fix = new URLSearchParams(window.location.search).get('fix')
+      if (fix) {
+        setCorrectPrefill(JSON.parse(fix) as CorrectAttendancePrefill)
+        setView('timesheet')
+      }
+    } catch { /* bad link: ignore */ }
     await fetchPunchesWithParams(member.companyId)
   }
 

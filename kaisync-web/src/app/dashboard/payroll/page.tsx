@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { PayrollTabs } from '@/components/payroll/PayrollTabs'
 import { createClient } from '@/lib/supabase/client'
+import { loadAttentionCounts } from '@/components/attendance/NeedsAttention'
+import { refreshChangedPayslips } from '@/lib/payroll-attendance-sync'
 import { emailPayslip, payslipEmailSummary } from '@/lib/payroll/payslip-email'
 import { PayslipEmailNotice, type PayslipEmailSummary } from '@/components/payroll/PayslipEmailNotice'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
@@ -172,6 +174,10 @@ export default function PayrollPage() {
   const [stepUpError,  setStepUpError]  = useState<string | null>(null)
   const stepUpResolverRef = useRef<((password: string | null) => void) | null>(null)
   const ensuredPayslipsRef = useRef('')
+  // Payroll follows attendance: days still to fix per person, and pending payslips updated when times changed.
+  const [toFix, setToFix] = useState<Map<string, number>>(new Map())
+  const [syncNote, setSyncNote] = useState<string | null>(null)
+  const syncedRef = useRef('')
 
   function promptStepUpPassword(): Promise<string | null> {
     setStepUpError(null)
@@ -304,6 +310,9 @@ export default function PayrollPage() {
   async function approvePayslip(id: string) {
     const cid = companyIdRef.current
     if (!cid) return
+    const slip = payments.find(x => x.id === id)
+    const fix = slip ? (toFix.get(slip.employee_id) ?? 0) : 0
+    if (fix > 0 && !window.confirm(`${fix} day${fix === 1 ? '' : 's'} in this pay period still need fixing (missed clock-ins or clock-outs). Approve anyway?`)) return
     setError(null)
     const supabase = createClient()
     const result = await approvePaymentRun(supabase, cid, id, {
@@ -354,7 +363,9 @@ export default function PayrollPage() {
       return
     }
     const zeroNote = zero ? `\n\n${zero} payslip${zero !== 1 ? 's' : ''} with R0 to pay will be left pending for you to check.` : ''
-    if (!window.confirm(`Approve ${pending.length} pending payslip${pending.length !== 1 ? 's' : ''}?${zeroNote}`)) return
+    const withFix = pending.filter(p => (toFix.get(p.employee_id) ?? 0) > 0).length
+    const fixNote = withFix ? `\n\n${withFix} of them still ha${withFix === 1 ? 's' : 've'} days to fix (missed clock-ins or clock-outs). See the To fix column.` : ''
+    if (!window.confirm(`Approve ${pending.length} pending payslip${pending.length !== 1 ? 's' : ''}?${zeroNote}${fixNote}`)) return
     setApproving(true)
     setError(null)
     const supabase = createClient()
@@ -545,6 +556,28 @@ export default function PayrollPage() {
   const uncoveredKey = uncovered.map(person => person.id).sort().join(',')
 
   useEffect(() => {
+    const cid = companyIdRef.current
+    if (loading || !cid || !dateFrom || !dateTo) return
+    const key = `${cid}|${dateFrom}|${dateTo}`
+    if (syncedRef.current === key) return
+    syncedRef.current = key
+    const supabase = createClient()
+    void (async () => {
+      const { data: tzRow } = await supabase.rpc('get_company_settings', { p_company_id: cid })
+      const tz = (tzRow as { timezone?: string } | null)?.timezone?.trim() || 'Africa/Johannesburg'
+      setToFix(await loadAttentionCounts(supabase, cid, dateFrom, dateTo, tz))
+      if (!isLocked) {
+        const n = await refreshChangedPayslips(supabase, cid, dateFrom, {
+          onProgress: (done, total) => setSyncNote(`Updating pay from the latest attendance… ${done} of ${total}`),
+        })
+        setSyncNote(n > 0 ? `${n} payslip${n === 1 ? '' : 's'} updated from the latest attendance.` : null)
+        if (n > 0) void loadPayroll(dateFrom, dateTo)
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, isLocked, dateFrom, dateTo])
+
+  useEffect(() => {
     if (loading || isLocked || uncovered.length === 0) return
     const cid = companyIdRef.current
     if (!cid) return
@@ -643,6 +676,9 @@ export default function PayrollPage() {
           )}
         </div>
 
+        {syncNote && (
+          <p className="text-emerald-700 text-[12px] font-medium mt-2">{syncNote}</p>
+        )}
         {success && (
           <p className="text-success text-[12px] font-medium mt-2">{success}</p>
         )}
@@ -815,15 +851,16 @@ export default function PayrollPage() {
                   <th className={`${MONEY_TH} text-right`}>Deduct.</th>
                   <th className={`${MONEY_TH} text-right`}>Net</th>
                   <th className={`${MONEY_TH} text-left`}>Status</th>
+                  <th className={`${MONEY_TH} text-left`}>To fix</th>
                   <th className={`${MONEY_TH} text-left`}>Visible</th>
                   <th className={`${MONEY_TH} text-right`}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan={8} className="text-center py-10 text-text-secondary text-[13px]">Loading…</td></tr>
+                  <tr><td colSpan={9} className="text-center py-10 text-text-secondary text-[13px]">Loading…</td></tr>
                 ) : filtered.length === 0 && missingPeople.length === 0 ? (
-                  <tr><td colSpan={8} className="text-center py-10 text-text-secondary text-[13px]">No payslips found.</td></tr>
+                  <tr><td colSpan={9} className="text-center py-10 text-text-secondary text-[13px]">No payslips found.</td></tr>
                 ) : (
                   <>
                   {filtered.map(p => {
@@ -846,6 +883,11 @@ export default function PayrollPage() {
                         <td className={`${MONEY_TD} text-text-primary text-right font-medium`}>{fmtR(p.net_pay)}</td>
                         <td className={MONEY_TD}>
                           <StatusBadge label={p.status} bg={stBg(p.status)} fg={stFg(p.status)} />
+                        </td>
+                        <td className={MONEY_TD}>
+                          {(toFix.get(p.employee_id) ?? 0) > 0 && p.status === 'pending' ? (
+                            <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full bg-red-50 text-red-700">{toFix.get(p.employee_id)} day{toFix.get(p.employee_id) === 1 ? '' : 's'}</span>
+                          ) : <span className="text-text-disabled">—</span>}
                         </td>
                         <td className={`${MONEY_TD} text-[11px]`} style={{ color: p.shared_with_employee ? '#16A34A' : '#6B7280' }}>
                           {p.shared_with_employee ? 'Shown' : 'Hidden'}
@@ -910,6 +952,7 @@ export default function PayrollPage() {
                       <td className={MONEY_TD}>
                         <StatusBadge label="No payslip" bg="#F3F4F6" fg="#374151" />
                       </td>
+                      <td className={`${MONEY_TD} text-text-disabled`}>—</td>
                       <td className={`${MONEY_TD} text-[11px] text-text-disabled`}>—</td>
                       <td className={MONEY_TD}>
                         <div className="flex justify-end" onClick={e => e.stopPropagation()}>
