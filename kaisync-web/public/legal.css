@@ -27,7 +27,7 @@
 .legal-contact { color: var(--text-dim); }
 
 .legal-table-wrap { overflow-x: auto; margin: 0 0 1rem; border: 1px solid var(--line-strong); border-radius: 0.6rem; }
-.legal-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; line-height: 1.5; min-width: 520px; }
+.legal-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; line-height: 1.5; }
 .legal-table th {
   text-align: left; font-weight: 600; font-size: 0.82rem; color: var(--text-dim);
   background: var(--bg); padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--line-strong);
@@ -38,6 +38,15 @@
 @media (max-width: 640px) {
   .legal { font-size: 0.97rem; }
   .legal h2 { font-size: 1.12rem; }
+  /* Phone: each table row becomes a small block, no sideways scrolling. */
+  .legal-table thead { display: none; }
+  .legal-table, .legal-table tbody, .legal-table tr, .legal-table td { display: block; width: 100%; }
+  .legal-table tr { border-top: 1px solid var(--line-strong); }
+  .legal-table tbody tr:first-child { border-top: 0; }
+  .legal-table td { border-top: 0; padding: 0.15rem 0.85rem; }
+  .legal-table td:first-child { font-weight: 600; padding-top: 0.7rem; }
+  .legal-table td:last-child { padding-bottom: 0.7rem; }
+  .legal-table td + td { color: var(--text-dim); }
 }
 
 /* Dark theme: follows the phone or computer setting. Navbar and footer are already dark. */
