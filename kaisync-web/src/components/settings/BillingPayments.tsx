@@ -46,7 +46,11 @@ function goToPayFast(url: string, fields: Record<string, string>) {
   form.submit()
 }
 
-export function BillingPayments({ companyId }: { companyId: string }) {
+export function BillingPayments({ companyId, onCancelledChange }: {
+  companyId: string
+  /** Tells the page when the subscription is cancelled, so it can hide the plan picker. */
+  onCancelledChange?: (cancelled: boolean) => void
+}) {
   const [ov, setOv] = useState<Overview | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null)
@@ -57,8 +61,9 @@ export function BillingPayments({ companyId }: { companyId: string }) {
     const { data, error } = await createClient().rpc('billing_overview', { p_company_id: companyId })
     if (error) { setMsg({ tone: 'error', text: 'Billing could not be loaded.' }); return null }
     setOv(data as Overview)
+    onCancelledChange?.(!!(data as Overview)?.cancel)
     return data as Overview
-  }, [companyId])
+  }, [companyId, onCancelledChange])
 
   // Back from PayFast: PayFast tells our server separately, so wait a moment for it.
   useEffect(() => {

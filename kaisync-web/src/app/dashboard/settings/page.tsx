@@ -177,6 +177,7 @@ export default function SettingsPage() {
   const [billing, setBilling] = useState<BillingSummary | null>(null)
   const [billingError, setBillingError] = useState<string | null>(null)
   const [billingLoading, setBillingLoading] = useState(false)
+  const [billingCancelled, setBillingCancelled] = useState(false)
 
   // ── Automations ──────────────────────────────────────────────────────────
   const [automations,      setAutomations]      = useState<CommercialAutomationRule[]>([])
@@ -935,8 +936,8 @@ export default function SettingsPage() {
             {billingError && (
               <p className="text-[13px] text-danger">{billingError}</p>
             )}
-            {companyId && billing?.billable !== false && <BillingPayments companyId={companyId} />}
-            {billing && !billingLoading && companyId && billing.billable !== false && (
+            {companyId && billing?.billable !== false && <BillingPayments companyId={companyId} onCancelledChange={setBillingCancelled} />}
+            {billing && !billingLoading && companyId && billing.billable !== false && !billingCancelled && (
               <PlanPicker companyId={companyId} summary={billing} canManage={isHrOrAbove} onChanged={() => void loadBilling(companyId)} />
             )}
             {billing && !billingLoading && (
