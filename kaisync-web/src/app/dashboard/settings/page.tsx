@@ -936,7 +936,7 @@ export default function SettingsPage() {
             {billingError && (
               <p className="text-[13px] text-danger">{billingError}</p>
             )}
-            {companyId && billing?.billable !== false && <BillingPayments companyId={companyId} onCancelledChange={setBillingCancelled} />}
+            {companyId && billing?.billable !== false && <BillingPayments companyId={companyId} companyName={company?.name ?? companyName ?? undefined} onCancelledChange={setBillingCancelled} />}
             {billing && !billingLoading && companyId && billing.billable !== false && !billingCancelled && (
               <PlanPicker companyId={companyId} summary={billing} canManage={isHrOrAbove} onChanged={() => void loadBilling(companyId)} />
             )}

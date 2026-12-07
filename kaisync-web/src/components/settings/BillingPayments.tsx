@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { formatZar } from '@/lib/billing'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { downloadCompanyData } from '@/lib/company-export'
 
 type Overview = {
   billing_enabled: boolean
@@ -46,8 +47,9 @@ function goToPayFast(url: string, fields: Record<string, string>) {
   form.submit()
 }
 
-export function BillingPayments({ companyId, onCancelledChange }: {
+export function BillingPayments({ companyId, companyName, onCancelledChange }: {
   companyId: string
+  companyName?: string
   /** Tells the page when the subscription is cancelled, so it can hide the plan picker. */
   onCancelledChange?: (cancelled: boolean) => void
 }) {
@@ -254,6 +256,8 @@ export function BillingPayments({ companyId, onCancelledChange }: {
         </div>
       )}
 
+      {ov.is_owner && <DownloadData companyId={companyId} companyName={companyName ?? 'Company'} />}
+
       {!cancelled && ov.is_owner && (
         <div className="flex justify-end">
           <button type="button" onClick={() => setCancelOpen(true)} className="text-[12.5px] font-semibold text-red-700 hover:underline">
@@ -264,6 +268,48 @@ export function BillingPayments({ companyId, onCancelledChange }: {
       <CancelDialog open={cancelOpen} companyId={companyId} accessEnd={ov.access_end ?? null} inTrial={inTrial}
         onClose={() => setCancelOpen(false)}
         onDone={async text => { setCancelOpen(false); await load(); setMsg({ tone: 'ok', text }) }} />
+    </div>
+  )
+}
+
+/** "Download all my data": one Excel file with a tab per area. Owner only. */
+function DownloadData({ companyId, companyName }: { companyId: string; companyName: string }) {
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  async function run() {
+    setBusy(true)
+    setErr(null)
+    setNote('Starting…')
+    try {
+      const res = await downloadCompanyData(createClient(), companyId, companyName, setNote)
+      const missing = res.summary.filter(x => x.note).map(x => x.sheet)
+      setNote(`Downloaded: ${res.total.toLocaleString('en-ZA')} rows in ${res.summary.length} tabs.${missing.length ? ` Not complete: ${missing.join(', ')}.` : ''}`)
+    } catch (e) {
+      setNote(null)
+      setErr(e instanceof Error ? e.message : 'The download did not work. Please try again.')
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="rounded-lg border border-border p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-start gap-3">
+        <span className="material-icons text-[22px] text-slate-500 mt-0.5">download</span>
+        <div>
+          <p className="text-[14px] font-semibold text-text-primary">Your data</p>
+          <p className="text-[12.5px] text-text-secondary">
+            Download everything in one Excel file: employees, payslips, attendance, leave, clients, invoices, quotes, jobs and more. Large companies can take a minute.
+          </p>
+          {note && <p className="text-[12.5px] text-text-primary mt-1">{note}</p>}
+          {err && <p className="text-[12.5px] text-error mt-1">{err}</p>}
+        </div>
+      </div>
+      <button type="button" onClick={() => void run()} disabled={busy}
+        className="h-9 px-4 rounded-md border border-border text-[13px] font-semibold text-text-primary hover:bg-surface-elevated disabled:opacity-50 whitespace-nowrap">
+        {busy ? 'Preparing…' : 'Download all my data'}
+      </button>
     </div>
   )
 }
