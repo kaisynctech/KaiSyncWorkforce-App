@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { formatZar } from '@/lib/billing'
+import { ModalShell } from '@/components/ui/ModalShell'
 
 type Overview = {
   billing_enabled: boolean
@@ -16,6 +17,9 @@ type Overview = {
   lock_reason: string | null
   trial_ends_at: string | null
   subscription_status: string | null
+  is_owner?: boolean
+  access_end?: string | null
+  cancel?: { requested_at: string; cancel_at: string; data: 'delete' | 'archive'; ended_at: string | null; delete_after: string | null } | null
   card: { added_at: string; added_by: string | null; mode: 'sandbox' | 'live' } | null
   open_bills: { id: string; number: string; amount: number; period_start: string; period_end: string; due_date: string; last_error: string | null; attempts: number }[]
   history: { id: string; number: string; amount: number; period_start: string; period_end: string; status: string; paid_at: string | null; paid_via: string | null; plan_name: string | null }[]
@@ -47,6 +51,7 @@ export function BillingPayments({ companyId }: { companyId: string }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null)
   const [mode, setMode] = useState<'sandbox' | 'live' | null>(null)
+  const [cancelOpen, setCancelOpen] = useState(false)
 
   const load = useCallback(async () => {
     const { data, error } = await createClient().rpc('billing_overview', { p_company_id: companyId })
@@ -116,11 +121,41 @@ export function BillingPayments({ companyId }: { companyId: string }) {
 
   const trialLeft = ov.trial_ends_at ? Math.ceil((new Date(ov.trial_ends_at).getTime() - Date.now()) / 86_400_000) : null
   const inTrial = ov.subscription_status === 'trialing' && trialLeft !== null && trialLeft > 0
+  const cancelled = ov.cancel ?? null
+  const ended = !!cancelled?.ended_at
+
+  async function resume() {
+    setBusy('resume')
+    setMsg(null)
+    const { error } = await createClient().rpc('billing_resume', { p_company_id: companyId })
+    setBusy(null)
+    if (error) { setMsg({ tone: 'error', text: error.message }); return }
+    await load()
+    setMsg({ tone: 'ok', text: ended ? 'Welcome back. Your account is open again; your next bill will appear here.' : 'Your subscription carries on as before.' })
+  }
 
   return (
     <div className="flex flex-col gap-4">
       {msg && <Note tone={msg.tone} text={msg.text} />}
-      {ov.locked_at && (
+      {cancelled && (
+        <div className={`rounded-lg border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 ${ended ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>
+          <p className={`text-[13px] ${ended ? 'text-red-900' : 'text-amber-900'}`}>
+            {ended
+              ? <><b>Your subscription ended on {day(cancelled.cancel_at)}.</b> The account is read-only: you can still look at and export everything. </>
+              : <><b>Subscription cancelled.</b> Everything keeps working until {day(cancelled.cancel_at)}. No further charges. </>}
+            {cancelled.data === 'archive'
+              ? `Your data is kept archived for 2 years${cancelled.delete_after ? ` (until ${day(cancelled.delete_after)})` : ''}, so you can come back.`
+              : `Your data will be deleted ${cancelled.delete_after ? `from ${day(cancelled.delete_after)}` : '90 days after access ends'}. We email the owner before.`}
+          </p>
+          {ov.is_owner && (
+            <button type="button" onClick={() => void resume()} disabled={busy !== null}
+              className="h-8 px-3 rounded-md bg-[#1E3A5F] text-white text-[12.5px] font-semibold disabled:opacity-50 whitespace-nowrap">
+              {busy === 'resume' ? 'Saving…' : ended ? 'Restart subscription' : 'Undo cancel'}
+            </button>
+          )}
+        </div>
+      )}
+      {ov.locked_at && ov.lock_reason !== 'Subscription cancelled' && (
         <Note tone="error" text={`Your account is read-only because a bill is more than 7 days late${ov.lock_reason ? ` (${ov.lock_reason.replace('Unpaid KaiSync bill ', '')})` : ''}. Pay below to open it again straight away.`} />
       )}
 
@@ -213,7 +248,78 @@ export function BillingPayments({ companyId }: { companyId: string }) {
           </div>
         </div>
       )}
+
+      {!cancelled && ov.is_owner && (
+        <div className="flex justify-end">
+          <button type="button" onClick={() => setCancelOpen(true)} className="text-[12.5px] font-semibold text-red-700 hover:underline">
+            Cancel subscription
+          </button>
+        </div>
+      )}
+      <CancelDialog open={cancelOpen} companyId={companyId} accessEnd={ov.access_end ?? null} inTrial={inTrial}
+        onClose={() => setCancelOpen(false)}
+        onDone={async text => { setCancelOpen(false); await load(); setMsg({ tone: 'ok', text }) }} />
     </div>
+  )
+}
+
+/** "Cancel subscription": no refund, access to the end of the paid period, and what happens to the data. */
+function CancelDialog({ open, companyId, accessEnd, inTrial, onClose, onDone }: {
+  open: boolean; companyId: string; accessEnd: string | null; inTrial: boolean
+  onClose: () => void; onDone: (text: string) => void | Promise<void>
+}) {
+  const [data, setData] = useState<'delete' | 'archive'>('delete')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  async function confirm() {
+    setBusy(true)
+    setErr(null)
+    const { data: res, error } = await createClient().rpc('billing_cancel', { p_company_id: companyId, p_data_choice: data, p_reason: reason || null })
+    setBusy(false)
+    if (error) { setErr(error.message); return }
+    const end = (res as { cancel_at?: string } | null)?.cancel_at ?? accessEnd
+    await onDone(`Cancelled. Everything keeps working until ${day(end)}, and you won't be charged again.`)
+  }
+
+  return (
+    <ModalShell open={open} onClose={onClose} title="Cancel your KaiSync subscription?"
+      footer={
+        <div className="flex gap-2 justify-end">
+          <button type="button" onClick={onClose} className="h-9 px-4 rounded-md border border-border text-[13px] font-semibold text-text-primary">Keep subscription</button>
+          <button type="button" onClick={() => void confirm()} disabled={busy} className="h-9 px-4 rounded-md bg-red-600 text-white text-[13px] font-semibold disabled:opacity-50">
+            {busy ? 'Cancelling…' : 'Cancel subscription'}
+          </button>
+        </div>
+      }>
+      <div className="space-y-3 text-[13px] text-text-primary">
+        <p>
+          {inTrial
+            ? <>You are in your free trial, so nothing has been charged. Everything keeps working until <b>{day(accessEnd)}</b>.</>
+            : <>Everything keeps working until <b>{day(accessEnd)}</b>, the end of the period you have paid for. There is no refund, and you won&apos;t be charged again.</>}
+          {' '}After that the account becomes read-only.
+        </p>
+        <div>
+          <p className="font-semibold mb-1.5">What should happen to your data?</p>
+          <label className="flex gap-2 items-start rounded-md border border-border px-3 py-2 mb-1.5 cursor-pointer">
+            <input type="radio" name="kaisync-cancel-data" checked={data === 'delete'} onChange={() => setData('delete')} className="mt-0.5" />
+            <span><b>Delete it</b> 90 days after access ends.<span className="block text-[12px] text-text-secondary">We email you 30 and 7 days before.</span></span>
+          </label>
+          <label className="flex gap-2 items-start rounded-md border border-border px-3 py-2 cursor-pointer">
+            <input type="radio" name="kaisync-cancel-data" checked={data === 'archive'} onChange={() => setData('archive')} className="mt-0.5" />
+            <span><b>Keep it archived for 2 years</b> (free), so we can come back to it.<span className="block text-[12px] text-text-secondary">Not used for anything; deleted after 2 years, or sooner if you ask.</span></span>
+          </label>
+        </div>
+        <p className="text-[12px] text-text-secondary">Before access ends, download anything you need to keep, such as payslips and reports. By law employers must keep payroll records for some years.</p>
+        <label className="block">
+          <span className="text-[12px] font-semibold text-text-secondary">Why are you leaving? (optional)</span>
+          <textarea value={reason} onChange={e => setReason(e.target.value)} rows={2} className="mt-1 w-full rounded-md border border-border px-2 py-1.5 text-[13px] bg-surface text-text-primary" />
+        </label>
+        {err && <p className="text-[12.5px] text-error">{err}</p>}
+        <p className="text-[12px] text-text-secondary">You can undo this any time before access ends. <a href="/refunds.html" target="_blank" rel="noreferrer" className="text-primary underline">Refund and cancellation policy</a></p>
+      </div>
+    </ModalShell>
   )
 }
 

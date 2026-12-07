@@ -7,6 +7,8 @@
 //   3. Charge saved cards for open bills (up to 3 tries, 2 days apart).
 //   4. Email a "Pay now" link when there is no card or the card failed (day 0, 3 and 6).
 //   5. Lock companies more than 7 days late (read-only) and tell them; paying unlocks at once.
+//   6. Cancelled subscriptions: confirm the cancel by email, and remind the owner 30 and 7 days before the
+//      data may be deleted. (Access ending is done in the database: billing_end_cancelled, its own daily job.)
 // Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY, NOTIFY_FROM_EMAIL, PAYFAST_*
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -139,6 +141,28 @@ Deno.serve(async (req: Request) => {
        `As soon as the bill is paid, the account opens again automatically. Nothing has been deleted.`],
       { label: "Pay now", url: BILLING_URL });
     out.locked++;
+  }
+
+  // 6. Cancelled subscriptions.
+  const { data: cancels } = await admin.from("saas_company_subscriptions")
+    .select("company_id, cancel_requested_at, cancel_at, cancel_data_choice, ended_at, delete_after, companies!inner(name)")
+    .not("cancel_requested_at", "is", null);
+  for (const c of (cancels ?? []) as Record<string, any>[]) {
+    const name = esc(c.companies?.name);
+    const keep = c.cancel_data_choice === "archive"
+      ? "You chose to keep your data archived for 2 years, so you can come back to it."
+      : "You chose to have your data deleted 90 days after access ends.";
+    await notify(ctx, c.company_id, "cancel_confirm", String(c.cancel_requested_at), "Your KaiSync subscription is cancelled",
+      [`Hello,`, `The KaiSync subscription for <strong>${name}</strong> is cancelled. Everything keeps working until ${longDate(c.cancel_at)}, and you won't be charged again. There is no refund for the time already paid.`,
+       keep, `Before then, download anything you need to keep, such as payslips and reports. Changed your mind? You can undo the cancel in Settings → Billing.`],
+      { label: "Open billing", url: BILLING_URL });
+    if (!c.ended_at || !c.delete_after) continue;
+    const daysLeft = Math.round((new Date(c.delete_after + "T00:00:00Z").getTime() - new Date(today + "T00:00:00Z").getTime()) / DAY);
+    if (daysLeft !== 30 && daysLeft !== 7) continue;
+    await notify(ctx, c.company_id, `delete_${daysLeft}d`, String(c.delete_after), `Your KaiSync data will be deleted in ${daysLeft} days`,
+      [`Hello,`, `The KaiSync subscription for <strong>${name}</strong> ended on ${longDate(c.cancel_at)}. From ${longDate(c.delete_after)} its data (employees, payroll, attendance and the rest) will be deleted, apart from records the law requires us to keep.`,
+       `If you need anything, sign in and export it before then. To keep everything, restart the subscription in Settings → Billing.`],
+      { label: "Open billing", url: BILLING_URL });
   }
 
   return json({ ok: true, mode: cfg.mode, ...out, emails_sent: ctx.sent, notes: ctx.log });
