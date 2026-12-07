@@ -9,7 +9,7 @@ import { useDashboardBootstrap } from '@/components/DashboardBootstrapContext'
 import { type QueuedPunch, getQueue, enqueue, shouldQueuePunchFailure, isSessionAuthError, SESSION_ENDED_MESSAGE } from '@/lib/punch-queue'
 import { flushQueuedPunchesFor } from '@/lib/punch-replay'
 import { flushClockTrail, logClockStep, type ClockStep } from '@/lib/clock-trail'
-import { FinishTimeCard, ReminderSetupBar, StillWorkingCard } from '@/components/attendance/ClockReminders'
+import { FinishTimeCard, LateArrivalCard, ReminderSetupBar, StillWorkingCard } from '@/components/attendance/ClockReminders'
 import {
   loadCompanyWorkspace,
   loadEmployeeWorkspace,
@@ -1424,6 +1424,7 @@ export default function EmployeeOverviewPage() {
         {/* Clock reminders: set-up bar, finish time for a shift closed at midnight, "Working late?" */}
         {showClockCard && <ReminderSetupBar ids={workerIds} ready={showClockCard} />}
         {showClockCard && <FinishTimeCard ids={workerIds} ready={showClockCard} />}
+        {showClockCard && <LateArrivalCard ids={workerIds} ready={showClockCard && !loading} version={`${isClockedIn}|${lastPunch?.date_time ?? ''}`} />}
         {showClockCard && (
           <StillWorkingCard
             ids={workerIds}

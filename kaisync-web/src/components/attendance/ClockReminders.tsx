@@ -329,3 +329,94 @@ export function StillWorkingCard({ ids, ready, clockedIn, action, onSaved, onClo
     </div>
   )
 }
+
+type LateQuestion = { punch_id: string; day: string; clock_in: string; shift_start: string; late_min: number }
+
+/**
+ * Clocked in 15+ minutes late today: "Were you here earlier?"
+ *  - No: nothing changes and we don't ask again.
+ *  - Yes: the time they arrived (not before the shift start) and a reason go to HR. The clock-in stays at the
+ *    real tap time until HR approves.
+ */
+export function LateArrivalCard({ ids, ready, version }: {
+  ids: () => WorkerIds
+  ready: boolean
+  /** Changes when they clock in, so the question is checked again. */
+  version: string
+}) {
+  const [q, setQ] = useState<LateQuestion | null>(null)
+  const [mode, setMode] = useState<'ask' | 'earlier' | 'sent' | 'gone'>('ask')
+  const [time, setTime] = useState('')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    const { companyId, employeeId, token } = ids()
+    if (!companyId || !employeeId) return
+    const { data } = await rpc('employee_late_in_question', { p_company_id: companyId, p_employee_id: employeeId, p_session_token: token })
+    const next = (data && typeof data === 'object' ? data : null) as LateQuestion | null
+    setQ(next)
+    if (next) setTime(t => t || next.shift_start)
+  }, [ids])
+
+  useEffect(() => { if (ready) void load() }, [ready, version, load])
+
+  async function answer(claimed: boolean) {
+    if (!q) return
+    const { companyId, employeeId, token } = ids()
+    setBusy(true)
+    setErr(null)
+    const { error } = await rpc('employee_answer_late_in', {
+      p_company_id: companyId, p_employee_id: employeeId, p_session_token: token,
+      p_punch_id: q.punch_id, p_claimed: claimed, p_time: claimed ? time : null, p_reason: claimed ? reason : null,
+    })
+    setBusy(false)
+    if (error) { setErr(error.message); return }
+    setMode(claimed ? 'sent' : 'gone')
+  }
+
+  if (mode === 'sent' && q) {
+    return (
+      <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-2">
+        <p className="text-[13px] text-emerald-800">Sent to HR. If they approve, your clock-in changes to {time}. Until then it stays at {q.clock_in}.</p>
+        <button type="button" onClick={() => { setMode('gone'); setQ(null) }} className="text-[12px] font-semibold text-emerald-800 underline">OK</button>
+      </div>
+    )
+  }
+  if (!ready || !q || mode === 'gone') return null
+
+  return (
+    <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 space-y-2">
+      <p className="text-[13px] text-amber-800">
+        <b>You clocked in at {q.clock_in}.</b> Your shift started at {q.shift_start}. Were you here before {q.clock_in}?
+      </p>
+      {mode === 'earlier' ? (
+        <div className="space-y-2">
+          <div className="flex gap-2 flex-wrap items-end">
+            <label className="text-[12px] text-text-secondary font-semibold flex flex-col gap-1">I arrived at
+              <input type="time" value={time} min={q.shift_start} max={q.clock_in} onChange={e => setTime(e.target.value)} className="h-10 px-2 border border-border rounded-lg text-[15px] font-semibold bg-surface text-text-primary" />
+            </label>
+            <label className="flex-1 min-w-[160px] text-[12px] text-text-secondary font-semibold flex flex-col gap-1">Why didn&apos;t you clock in then?
+              <input value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Phone battery died" className="h-10 px-2 border border-border rounded-lg text-[13px] bg-surface text-text-primary" />
+            </label>
+          </div>
+          {err && <p className="text-[12px] text-red-600">{err}</p>}
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { setMode('ask'); setErr(null) }} className="h-10 px-4 rounded-lg border border-border bg-surface text-[13px] font-semibold text-text-primary">Back</button>
+            <button type="button" disabled={busy || !time || !reason.trim()} onClick={() => void answer(true)} className="flex-1 h-10 rounded-lg bg-blue-600 text-white text-[13px] font-semibold disabled:opacity-50">{busy ? 'Sending…' : 'Send to HR'}</button>
+          </div>
+          <p className="text-[11px] text-amber-800">HR checks this before your hours change. They can see your reminders and when you opened the app.</p>
+        </div>
+      ) : (
+        <>
+          {err && <p className="text-[12px] text-red-600">{err}</p>}
+          <div className="flex gap-2">
+            <button type="button" disabled={busy} onClick={() => void answer(false)} className="flex-1 h-10 rounded-lg border border-border bg-surface text-[13px] font-semibold text-text-primary disabled:opacity-50">No, I arrived at {q.clock_in}</button>
+            <button type="button" onClick={() => setMode('earlier')} className="flex-1 h-10 rounded-lg bg-amber-600 text-white text-[13px] font-semibold">I was here earlier</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

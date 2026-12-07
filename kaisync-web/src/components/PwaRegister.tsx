@@ -48,7 +48,7 @@ export function PwaRegister() {
       removeControllerListener = () => {
         navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange)
       }
-      void navigator.serviceWorker.register('/sw.js?v=5')
+      void navigator.serviceWorker.register('/sw.js?v=6')
         .then(registration => registration.update())
         .catch(() => {
           /* ignore registration failures in unsupported contexts */

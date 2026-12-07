@@ -44,19 +44,24 @@ type Approval = {
   id: string; employee_id: string; day: string; in_punch_id: string
   worker_time: string | null; worker_reason: string | null; status: string; approved_time: string | null
 }
+type LateClaim = {
+  id: string; employee_id: string; day: string; in_punch_id: string; tapped_at: string; shift_start: string | null
+  claimed_time: string | null; reason: string | null; status: string
+  evidence: { reminders?: { kind: string; at: string; delivered: number }[]; first_opened?: string | null; address?: string | null; has_location?: boolean; month_count?: number } | null
+}
 type ReminderSettings = {
   enabled: boolean; first_after_min: number; second_after_min: number; still_after_min: number; repeat_min: number; close_at_midnight: boolean
 }
 
-type Kind = 'not_in' | 'absent' | 'still_in' | 'no_out' | 'approve' | 'working' | 'not_started' | 'done' | 'leave' | 'off'
-const ATTENTION: Kind[] = ['not_in', 'absent', 'still_in', 'no_out', 'approve']
+type Kind = 'not_in' | 'absent' | 'still_in' | 'no_out' | 'approve' | 'claim_in' | 'working' | 'not_started' | 'done' | 'leave' | 'off'
+const ATTENTION: Kind[] = ['not_in', 'absent', 'still_in', 'no_out', 'approve', 'claim_in']
 const KIND_LABEL: Record<Kind, string> = {
   not_in: 'Not clocked in', absent: 'Didn\'t clock in', still_in: 'Still clocked in', no_out: 'Didn\'t clock out',
-  approve: 'To approve', working: 'Working', not_started: 'Not started yet', done: 'Done', leave: 'On leave', off: 'Off',
+  approve: 'To approve', claim_in: 'Arrival to approve', working: 'Working', not_started: 'Not started yet', done: 'Done', leave: 'On leave', off: 'Off',
 }
 const KIND_PILL: Record<Kind, string> = {
   not_in: 'bg-red-50 text-red-700', absent: 'bg-red-50 text-red-700', still_in: 'bg-amber-50 text-amber-700',
-  no_out: 'bg-amber-50 text-amber-700', approve: 'bg-violet-50 text-violet-700', working: 'bg-blue-50 text-blue-700',
+  no_out: 'bg-amber-50 text-amber-700', approve: 'bg-violet-50 text-violet-700', claim_in: 'bg-violet-50 text-violet-700', working: 'bg-blue-50 text-blue-700',
   not_started: 'bg-blue-50 text-blue-700', done: 'bg-emerald-50 text-emerald-700', leave: 'bg-violet-50 text-violet-700',
   off: 'bg-slate-100 text-slate-700',
 }
@@ -72,6 +77,7 @@ type Row = {
   lateMin: number
   detail: string
   approval: Approval | null
+  claim: LateClaim | null
   prefill: CorrectAttendancePrefill
 }
 
@@ -161,20 +167,36 @@ const STATUS_TABS = [
   statusTab('all', 'All', [], 'slate'),
   statusTab('not_in', 'Not clocked in', ['not_in', 'absent'], 'red'),
   statusTab('still_in', 'Still clocked in', ['still_in', 'no_out'], 'amber'),
-  statusTab('approve', 'To approve', ['approve'], 'purple'),
+  statusTab('approve', 'To approve', ['approve', 'claim_in'], 'purple'),
   statusTab('done', 'Done', ['done', 'working', 'not_started'], 'green'),
   statusTab('away', 'Leave / off', ['leave', 'off'], 'gray'),
 ]
 const STATUS_OPTIONS = (Object.keys(KIND_LABEL) as Kind[]).map(k => ({ id: k, label: KIND_LABEL[k] }))
 
+const REMINDER_NAME: Record<string, string> = { soon_in: '5 min before', start_in: 'at start', not_in_1: '15 min late', not_in_2: '1 hour late' }
+
+/** "Says arrived 07:35 (tapped 08:40): reason · reminders 07:25 ✓, 07:30 ✓ · opened app 07:52 · 2nd claim this month" */
+function claimDetail(c: LateClaim): string {
+  const ev = c.evidence ?? {}
+  const rem = (ev.reminders ?? []).map(r => `${r.at}${r.delivered > 0 ? ' ✓' : ' ✗'}`)
+  const n = ev.month_count ?? 1
+  return [
+    `says arrived ${hhmm(c.claimed_time)}${c.reason ? `: "${c.reason}"` : ''}`,
+    rem.length ? `reminders ${rem.join(', ')}` : 'no reminders sent',
+    ev.first_opened ? `opened app ${ev.first_opened}` : 'app not opened before',
+    `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'} claim this month`,
+  ].join(' · ')
+}
+
 export type AttentionInput = {
   people: Person[]; shifts: Map<string, AttentionShift>; punches: Punch[]; leaves: Leave[]; marks: Mark[]
   approvals: Approval[]; sent: Sent[]; reminders: Map<string, ReminderRow>; remindersReady: boolean
+  claims?: LateClaim[]
   from: string; to: string; today: { date: string; minutes: number }; timeZone: string
 }
 
 /** One row per employee per day with what's wrong (shared by Needs attention and Payroll). */
-export function buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, from, to, today, timeZone }: AttentionInput): Row[] {
+export function buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, claims = [], from, to, today, timeZone }: AttentionInput): Row[] {
   const byPersonDay = new Map<string, Punch[]>()
   const lastBefore = new Map<string, Punch>()
   for (const p of punches) {
@@ -187,6 +209,8 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
   }
   const apByOut = new Map<string, Approval>()
   for (const a of approvals) apByOut.set(`${a.employee_id}|${a.day}`, a)
+  const claimOn = new Map<string, LateClaim>()
+  for (const c of claims) if (c.status !== 'not_claimed') claimOn.set(`${c.employee_id}|${c.day}`, c)
   const leaveOn = (id: string, d: string) => leaves.find(l => l.employee_id === id && l.start_date <= d && l.end_date >= d) ?? null
   const markOn = (id: string, d: string) => marks.find(m => m.employee_id === id && m.day === d) ?? null
   const reminded = (id: string, d: string, prefix: string) => sent
@@ -201,7 +225,7 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
     if (prev && prev.type === 'in') {
       const d = zoned(new Date(prev.date_time), timeZone)
       out.push({ key: `${person.id}|${d.date}`, person, shift, day: d.date, kind: 'no_out', inAt: prev.date_time, outAt: null, lateMin: 0,
-        detail: 'never clocked out', approval: null, prefill: { employeeId: person.id, workDate: d.date, timeIn: clock(d.minutes), mode: 'out_only' } })
+        detail: 'never clocked out', approval: null, claim: null, prefill: { employeeId: person.id, workDate: d.date, timeIn: clock(d.minutes), mode: 'out_only' } })
     }
     for (const day of daysBetween(from, to)) {
       if (day > today.date) continue
@@ -216,7 +240,8 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
       const mk = markOn(person.id, day)
       const inMin = firstIn ? zoned(new Date(firstIn.date_time), timeZone).minutes : null
       const lateMin = hours && inMin != null ? Math.max(0, inMin - hours.start) : 0
-      const base = { key: `${person.id}|${day}`, person, shift, day, approval: ap, lateMin,
+      const cl = claimOn.get(`${person.id}|${day}`) ?? null
+      const base = { key: `${person.id}|${day}`, person, shift, day, approval: ap, claim: cl, lateMin,
         inAt: firstIn?.date_time ?? null, outAt: last && last.type === 'out' ? last.date_time : (outs[outs.length - 1]?.date_time ?? null) }
       const isToday = day === today.date
 
@@ -237,6 +262,10 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
         continue
       }
 
+      if (cl && cl.status === 'waiting') {
+        out.push({ ...base, kind: 'claim_in', detail: claimDetail(cl), prefill: {} })
+        continue
+      }
       if (ap && ap.status === 'waiting') {
         out.push({
           ...base, kind: 'approve', outAt: null,
@@ -263,7 +292,9 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
         }
         continue
       }
-      out.push({ ...base, kind: 'done', detail: ap?.status === 'approved' ? `finish time approved (${hhmm(ap.approved_time)})` : '', prefill: {} })
+      const notes = [ap?.status === 'approved' ? `finish time approved (${hhmm(ap.approved_time)})` : '',
+        cl?.status === 'approved' ? `arrival ${hhmm(cl.claimed_time)} approved` : cl?.status === 'declined' ? `said arrived ${hhmm(cl.claimed_time)} · declined` : ''].filter(Boolean)
+      out.push({ ...base, kind: 'done', detail: notes.join(' · '), prefill: {} })
     }
   }
   return out
@@ -286,6 +317,7 @@ export type AttentionData = {
   error: string | null
   people: Person[]; shifts: Map<string, AttentionShift>; punches: Punch[]; leaves: Leave[]; marks: Mark[]
   approvals: Approval[]; sent: Sent[]; reminders: Map<string, ReminderRow>; remindersReady: boolean
+  claims: LateClaim[]
   settings: ReminderSettings | null
 }
 
@@ -306,8 +338,10 @@ export async function loadAttentionData(
   const leaveQ = () => { let q = supabase.from('leave_requests').select('employee_id, start_date, end_date, leave_type').eq('company_id', companyId).eq('status', 'approved').lte('start_date', to).gte('end_date', from); if (one) q = q.eq('employee_id', one); return q }
   const markQ = () => { let q = supabase.from('attendance_day_marks').select('employee_id, day, note').eq('company_id', companyId).eq('kind', 'off').gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
   const apQ = () => { let q = supabase.from('attendance_approvals').select('id, employee_id, day, in_punch_id, worker_time, worker_reason, status, approved_time').eq('company_id', companyId).gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
+  // Claims from the start of the month too, so "nth claim this month" is right.
+  const claimQ = () => { let q = supabase.from('late_in_claims').select('id, employee_id, day, in_punch_id, tapped_at, shift_start, claimed_time, reason, status, evidence').eq('company_id', companyId).gte('day', `${from.slice(0, 7)}-01`).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
   const sentQ = () => { let q = supabase.from('clock_reminders_sent').select('employee_id, day, kind, sent_at, phones, delivered').eq('company_id', companyId).gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
-  const [emp, sh, pu, lv, off, ap, rem, se, st] = await Promise.all([
+  const [emp, sh, pu, lv, off, ap, rem, se, st, cl] = await Promise.all([
     fetchAll<Person>((a, b) => people().order('id').range(a, b)),
     supabase.from('employee_shift_templates').select(SHIFT_COLS).eq('company_id', companyId),
     fetchAll<Punch>(punchQ),
@@ -317,6 +351,7 @@ export async function loadAttentionData(
     supabase.rpc('hr_reminder_status', { p_company_id: companyId }),
     fetchAll<Sent>((a, b) => sentQ().range(a, b)),
     supabase.from('clock_reminder_settings').select('enabled, first_after_min, second_after_min, still_after_min, repeat_min, close_at_midnight').eq('company_id', companyId).maybeSingle(),
+    fetchAll<LateClaim>((a, b) => claimQ().range(a, b)),
   ])
   const error = emp.error || sh.error?.message || pu.error || lv.error || off.error || null
   const scope = opts?.scope ?? null
@@ -331,6 +366,7 @@ export async function loadAttentionData(
     sent: se.error ? [] : se.data,
     reminders: rem.error ? new Map() : new Map(((rem.data ?? []) as ReminderRow[]).map(r => [r.employee_id, r])),
     remindersReady: !rem.error,
+    claims: cl.error ? [] : cl.data.filter(c => c.day >= from),
     settings: st.error ? null : ((st.data as ReminderSettings | null) ?? { enabled: false, first_after_min: 15, second_after_min: 60, still_after_min: 15, repeat_min: 60, close_at_midnight: false }),
   }
 }
@@ -400,6 +436,7 @@ export function NeedsAttention({
   const [reminders, setReminders] = useState<Map<string, ReminderRow>>(new Map())
   const [remindersReady, setRemindersReady] = useState(false)
   const [approvals, setApprovals] = useState<Approval[]>([])
+  const [claims, setClaims] = useState<LateClaim[]>([])
   const [settings, setSettings] = useState<ReminderSettings | null>(null)
   const [todayCount, setTodayCount] = useState<number | null>(null)
 
@@ -418,6 +455,7 @@ export function NeedsAttention({
     setLeaves(d.leaves)
     setMarks(d.marks)
     setApprovals(d.approvals)
+    setClaims(d.claims)
     setReminders(d.reminders)
     setRemindersReady(d.remindersReady)
     setSent(d.sent)
@@ -434,9 +472,9 @@ export function NeedsAttention({
     return () => window.clearInterval(timer)
   }, [load])
 
-  const rows = useMemo<Row[]>(() => buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, from, to, today, timeZone }),
+  const rows = useMemo<Row[]>(() => buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, claims, from, to, today, timeZone }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, from, to, today.date, today.minutes, timeZone])
+    [people, shifts, punches, leaves, marks, approvals, claims, sent, reminders, remindersReady, from, to, today.date, today.minutes, timeZone])
 
   // The tab's number: what needs fixing today (whatever dates are being looked at).
   useEffect(() => {
@@ -483,6 +521,17 @@ export function NeedsAttention({
     setBusy(null)
     if (e) { setError(e.message); return }
     void syncPayslipForDay(supabase, companyId, a.employee_id, a.day)
+    await load()
+  }
+
+  async function decideClaim(c: LateClaim, ok: boolean) {
+    if (!ok && !window.confirm(`Decline? Their clock-in stays at ${t(c.tapped_at)}.`)) return
+    setBusy(c.id)
+    const supabase = createClient()
+    const { error: e } = await supabase.rpc('hr_decide_late_in', { p_claim_id: c.id, p_approve: ok, p_note: null })
+    setBusy(null)
+    if (e) { setError(e.message); return }
+    if (ok) void syncPayslipForDay(supabase, companyId, c.employee_id, c.day)
     await load()
   }
 
@@ -610,6 +659,12 @@ export function NeedsAttention({
                             <button type="button" className={btn} disabled={busy === r.key} onClick={() => void markOff(r)}>Off</button>
                           </>
                         )}
+                        {r.kind === 'claim_in' && r.claim && (
+                          <>
+                            <button type="button" className="h-6 px-2 rounded-md bg-emerald-600 text-white text-[10.5px] font-semibold disabled:opacity-50 whitespace-nowrap" disabled={busy === r.claim.id} onClick={() => void decideClaim(r.claim!, true)}>Approve {hhmm(r.claim.claimed_time)}</button>
+                            <button type="button" className={btn} disabled={busy === r.claim.id} onClick={() => void decideClaim(r.claim!, false)}>Decline</button>
+                          </>
+                        )}
                         {(r.kind === 'still_in' || r.kind === 'no_out') && (
                           <button type="button" className={btnP} onClick={() => onCorrect(r.prefill)}>Clock out</button>
                         )}
@@ -673,7 +728,10 @@ function ApproveTime({ a, busy, onApprove }: { a: Approval; busy: boolean; onApp
 }
 
 type Story = { at: string; what: string; note?: string | null; tone?: 'red' | 'amber' | 'green' | 'blue' }
-const KIND_SENT: Record<string, string> = { not_in: '"You haven\'t clocked in" reminder', still_in: '"Still clocked in" reminder' }
+const KIND_SENT: Record<string, string> = {
+  soon_in: '"Your shift starts soon" reminder', start_in: '"Time to clock in" reminder',
+  not_in: '"You haven\'t clocked in" reminder', still_in: '"Still clocked in" reminder',
+}
 const OPENED_BUTTON: Record<string, string> = { 'Clock Out': 'Clock out button showing', 'Clock In': 'Clock in button showing' }
 
 /** Everything that happened for one person on one day: clocks and their notes, reminders, app opens and taps. */
@@ -712,6 +770,10 @@ function DayStory({ companyId, row, timeZone, sent, onClose }: { companyId: stri
         } else if (e.action === 'saved_on_phone') {
           list.push({ at: e.created_at, what: 'No signal: saved on the phone to send later', tone: 'amber' })
         }
+      }
+      if (row.claim && row.claim.claimed_time) {
+        const c = row.claim
+        list.push({ at: c.tapped_at, what: `Said they arrived at ${hhmm(c.claimed_time)}${c.status === 'approved' ? ' · approved' : c.status === 'declined' ? ' · declined' : ' · waiting for HR'}`, note: c.reason, tone: 'blue' })
       }
       if (row.approval?.worker_time) {
         list.push({ at: `${row.day}T23:59:00`, what: `Gave finish time ${hhmm(row.approval.worker_time)}`, note: row.approval.worker_reason, tone: 'blue' })

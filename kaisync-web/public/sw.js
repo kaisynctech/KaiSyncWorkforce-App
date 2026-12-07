@@ -125,7 +125,8 @@ self.addEventListener('push', (event) => {
     body: data.body || '',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
-    tag: data.tag || 'kaisync-clock',
+    // Clock-in reminders replace each other, so the phone shows only the latest one.
+    tag: !still && typeof data.kind === 'string' && /^(soon_in|start_in|not_in)/.test(data.kind) ? 'kaisync-clock-in' : (data.tag || 'kaisync-clock'),
     renotify: true,
     requireInteraction: still,
     data: { url: data.url || '/dashboard/employee/overview' },
