@@ -29,6 +29,9 @@ const nextConfig: NextConfig = {
       { source: '/download', destination: '/install.html', permanent: true },
       { source: '/download.html', destination: '/install.html', permanent: true },
       { source: '/releases', destination: '/releases.html', permanent: false },
+      { source: '/terms', destination: '/terms.html', permanent: false },
+      { source: '/privacy', destination: '/privacy.html', permanent: false },
+      { source: '/refunds', destination: '/refunds.html', permanent: false },
       // Money menu (piece 1): each list has one home; old addresses keep working.
       { source: '/dashboard/finance/invoices', destination: '/dashboard/money/invoices', permanent: false },
       { source: '/dashboard/finance/invoices/:id((?!new$)[^/]+)', destination: '/dashboard/money/invoices/:id', permanent: false },

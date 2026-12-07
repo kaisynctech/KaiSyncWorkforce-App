@@ -124,6 +124,11 @@ export default function HrRegisterPage() {
           >
             {loading ? 'Creating account…' : 'Create Account'}
           </button>
+          <p className="text-[11.5px] text-text-secondary text-center">
+            By creating an account you agree to our{' '}
+            <a href="/terms.html" target="_blank" rel="noreferrer" className="text-primary hover:underline">Terms and Conditions</a> and{' '}
+            <a href="/privacy.html" target="_blank" rel="noreferrer" className="text-primary hover:underline">Privacy Policy</a>.
+          </p>
         </form>
 
         <p className="mt-6 text-[12px] text-text-secondary text-center">
