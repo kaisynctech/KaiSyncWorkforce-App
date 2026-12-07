@@ -207,9 +207,18 @@ function cell(v: unknown, kind?: Col['kind']): unknown {
 async function fetchAll(supabase: SupabaseClient, table: string, select: string, companyId: string, order?: string): Promise<{ rows: Row[]; error: string | null }> {
   const rows: Row[] = []
   for (let from = 0; from < 2_000_000; from += 1000) {
-    let q = supabase.from(table).select(select).eq('company_id', companyId)
-    q = order ? q.order(order, { ascending: true }).order('id', { ascending: true }) : q.order('id', { ascending: true })
-    const { data, error } = await q.range(from, from + 999)
+    // Up to 3 tries per page: a busy server sometimes fails one request.
+    let data: unknown = null
+    let error: { message: string } | null = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let q = supabase.from(table).select(select).eq('company_id', companyId)
+      q = order ? q.order(order, { ascending: true }).order('id', { ascending: true }) : q.order('id', { ascending: true })
+      const res = await q.range(from, from + 999)
+      data = res.data
+      error = res.error
+      if (!error) break
+      await new Promise(r => setTimeout(r, 1000 * (attempt + 1)))
+    }
     if (error) return { rows, error: error.message }
     const page = (data ?? []) as unknown as Row[]
     rows.push(...page)
