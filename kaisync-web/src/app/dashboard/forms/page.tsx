@@ -90,7 +90,7 @@ export default function HrFormsPage() {
     }
     try {
       const [tRes, eRes, bRes] = await Promise.all([
-        sb.from('workflow_form_templates').select('id, name, kind, config').eq('company_id', companyId),
+        sb.from('workflow_form_templates').select('id, name, kind, config, created_at').eq('company_id', companyId),
         all<Emp>((a, b) => sb.from('employees').select('id, name, surname, employee_number, employee_code, branch_id, branch, manager_id, is_active').eq('company_id', companyId).order('id').range(a, b)),
         sb.from('branches').select('id, name').eq('company_id', companyId),
       ])
@@ -101,6 +101,7 @@ export default function HrFormsPage() {
       setBranches(Object.fromEntries(((bRes.data as { id: string; name: string }[]) ?? []).map(b => [b.id, b.name])))
       const daily = tpl.find(t => t.kind === 'daily_check')
       const regIds = tpl.filter(t => t.kind === 'register').map(t => t.id)
+      if (!daily) setView(v => (v === 'ppe' ? (regIds.length ? 'talks' : 'all') : v))
       const [sRes, talkRes, punches, rRes] = await Promise.all([
         all<SubLite>((a, b) => sb.from('workflow_form_submissions').select(LITE).eq('company_id', companyId)
           .or(`and(form_date.gte.${from},form_date.lte.${to}),and(form_date.is.null,submitted_at.gte.${fromIso},submitted_at.lt.${toIso})`)
@@ -143,9 +144,11 @@ export default function HrFormsPage() {
         clockedIn: ins[`${employeeId}|${day}`] ?? null, sub: null, status: 'not_done',
       }
     }
+    // Days before the check was set up are not "not done".
+    const since = daily.created_at ? dayOf(daily.created_at) : ''
     for (const k of Object.keys(ins)) {
       const [id, day] = k.split('|')
-      if (empById[id]?.is_active === false) continue
+      if (empById[id]?.is_active === false || day < since) continue
       map.set(k, make(id, day))
     }
     for (const s of subs) {
@@ -301,12 +304,12 @@ export default function HrFormsPage() {
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-divider bg-surface px-4 py-2">
-        <select value={view} onChange={e => { setView(e.target.value as View); setPill('all'); setPage(1) }}
+        {templates.length > 0 && <select value={view} onChange={e => { setView(e.target.value as View); setPill('all'); setPage(1) }}
           className="form-input h-8 w-auto pr-8 text-[12px] font-semibold">
           {daily && <option value="ppe">{daily.name}</option>}
           {hasTalks && <option value="talks">Toolbox talks</option>}
           <option value="all">All forms</option>
-        </select>
+        </select>}
         <DateRangeButton from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); setPage(1) }} />
         <input value={search} onChange={e => { setSearch(e.target.value); setPage(1) }}
           placeholder={view === 'talks' ? 'Search topic, site or presenter…' : 'Search employee, number or site…'}

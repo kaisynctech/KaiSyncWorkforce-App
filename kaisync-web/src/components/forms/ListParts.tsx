@@ -35,8 +35,8 @@ export function DateRangeButton({ from, to, onChange }: { from: string; to: stri
     <div ref={ref} className="relative">
       <button type="button" onClick={() => setOpen(v => !v)}
         className="h-8 px-2.5 rounded-md border border-divider bg-surface text-[12px] text-text-primary inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="material-icons text-[15px] text-text-secondary">calendar_today</span>{label}
-        <span className="material-icons text-[16px] text-text-secondary">expand_more</span>
+        <span className="material-icons text-text-secondary" style={{ fontSize: 15 }}>calendar_today</span>{label}
+        <span className="material-icons text-text-secondary" style={{ fontSize: 16 }}>expand_more</span>
       </button>
       {open && (
         <div className="absolute left-0 top-full z-40 mt-1 w-[250px] rounded-lg border border-divider bg-surface p-2.5 shadow-lg">

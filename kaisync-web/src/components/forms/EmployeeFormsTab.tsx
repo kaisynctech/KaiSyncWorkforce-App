@@ -44,7 +44,7 @@ export function EmployeeFormsTab({ employeeId, companyId, companyName }: { emplo
     setErr(null)
     const sb = createClient()
     try {
-      const { data: tData, error } = await sb.from('workflow_form_templates').select('id, name, kind, config').eq('company_id', companyId)
+      const { data: tData, error } = await sb.from('workflow_form_templates').select('id, name, kind, config, created_at').eq('company_id', companyId)
       if (error) throw error
       const tpl = (tData as OfficeTemplate[]) ?? []
       setTemplates(tpl)
@@ -98,8 +98,9 @@ export function EmployeeFormsTab({ employeeId, companyId, companyName }: { emplo
       })
     }
     if (daily) {
+      const since = daily.created_at ? dayOf(daily.created_at) : ''
       for (const [d, at] of Object.entries(ins)) {
-        if (checkedDays.has(d)) continue
+        if (checkedDays.has(d) || d < since) continue
         out.push({ key: `nd-${d}`, id: null, day: d, form: daily.name, detail: `Clocked in ${timeOf(at)} · not done`, failed: [], by: '', status: 'not_done', sort: at })
       }
     }

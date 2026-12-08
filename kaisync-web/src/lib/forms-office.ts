@@ -4,7 +4,7 @@ import { companyLetterhead } from '@/lib/letterhead'
 import { buildPpePdf, buildRegisterPdf } from '@/lib/forms-pdf'
 import type { DailyCheckConfig, FormRecord, RegisterConfig } from '@/lib/digital-forms'
 
-export type OfficeTemplate = { id: string; name: string; kind: 'form' | 'daily_check' | 'register'; config: DailyCheckConfig & RegisterConfig }
+export type OfficeTemplate = { id: string; name: string; kind: 'form' | 'daily_check' | 'register'; config: DailyCheckConfig & RegisterConfig; created_at?: string }
 
 export async function loadFormRecord(sb: SupabaseClient, id: string, templates: OfficeTemplate[]): Promise<FormRecord> {
   const { data, error } = await sb.from('workflow_form_submissions').select('*').eq('id', id).single()
