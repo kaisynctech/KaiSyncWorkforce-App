@@ -47,7 +47,9 @@ function pair(doc: jsPDF, label: string, value: string, x: number, y: number, w:
   doc.line(x + 32, y + 1.2, x + w - 3, y + 1.2)
 }
 
-export function buildPpePdf(lh: Letterhead, rec: FormRecord): jsPDF {
+export function buildPpePdf(letterhead: Letterhead, rec: FormRecord): jsPDF {
+  // Invoice footer text (payment terms) does not belong on a safety form.
+  const lh: Letterhead = { ...letterhead, footer: null }
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const cfg = rec.config
   const e = rec.data.employee
@@ -122,14 +124,14 @@ export function buildPpePdf(lh: Letterhead, rec: FormRecord): jsPDF {
           doc.text('X', cx, y + 0.2, { align: 'center' })
         }
       })
-      y += Math.max(5.5, lines.length * 3.8 + 1.7)
+      y += Math.max(5.2, lines.length * 3.8 + 1.4)
       doc.setDrawColor(241, 245, 249)
       doc.line(left, y - 3.4, right, y - 3.4)
     })
   })
 
   const n = (cfg.sections ?? []).length + 2
-  y = need(doc, y, 40)
+  y = need(doc, y, 34)
   y = heading(doc, `${n}. Employee declaration`, y + 2)
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(8.5)
@@ -203,7 +205,8 @@ export function buildPpePdf(lh: Letterhead, rec: FormRecord): jsPDF {
 export type RegisterPerson = { id_number: string | null; phone: string | null; number: string | null }
 
 /** `lookup` gives ID / passport and phone from employee records (office only). */
-export function buildRegisterPdf(lh: Letterhead, rec: FormRecord, lookup: (employeeId: string) => RegisterPerson | null): jsPDF {
+export function buildRegisterPdf(letterhead: Letterhead, rec: FormRecord, lookup: (employeeId: string) => RegisterPerson | null): jsPDF {
+  const lh: Letterhead = { ...letterhead, footer: null }
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const { left, right } = PAGE
   let y = drawLetterhead(doc, lh, {

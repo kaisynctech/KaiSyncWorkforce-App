@@ -111,8 +111,8 @@ export default function TalkPage() {
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-lg space-y-3 p-4 pb-10">
           <Card>
-            <AutoField label="Site" value={rec.data.site} />
-            <AutoField label="Topic" value={rec.data.topic} />
+            <AutoField label="Site" value={rec.data.site} auto={false} />
+            <AutoField label="Topic" value={rec.data.topic} auto={false} />
             <AutoField label="Date" value={dayLabel(rec.form_date)} />
             <AutoField label="Presented by" value={rec.data.presenter} />
           </Card>
@@ -133,7 +133,7 @@ export default function TalkPage() {
                         {a.signature ? (
                           <span className="text-[11.5px] font-semibold text-emerald-700">Signed {timeOf(a.signed_at)}</span>
                         ) : editable ? (
-                          <button type="button" onClick={() => setSigning(a)} className="h-7 rounded-md bg-[#1E3A5F] px-2.5 text-[11.5px] font-semibold text-white">Sign here</button>
+                          <button type="button" onClick={() => setSigning(a)} className="h-7 whitespace-nowrap rounded-md bg-[#1E3A5F] px-2.5 text-[11.5px] font-semibold text-white">Sign here</button>
                         ) : <span className="text-[11.5px] text-slate-500">Not signed</span>}
                       </td>
                       {editable && (

@@ -39,13 +39,13 @@ export function StatusPill({ status, className }: { status: FormStatus | null | 
 }
 
 /** A labelled value that KaiSync filled in (shown with a small "auto" tag). */
-export function AutoField({ label, value }: { label: string; value: string | null | undefined }) {
+export function AutoField({ label, value, auto = true }: { label: string; value: string | null | undefined; auto?: boolean }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-slate-100 py-1.5 last:border-0">
       <span className="text-[12px] text-slate-500">{label}</span>
       <span className="flex items-center gap-1.5 text-right text-[12.5px] font-medium text-slate-900">
         {value || '—'}
-        <span className="rounded bg-blue-50 px-1 text-[9.5px] font-semibold uppercase text-blue-700">auto</span>
+        {auto && <span className="rounded bg-blue-50 px-1 text-[9.5px] font-semibold uppercase text-blue-700">auto</span>}
       </span>
     </div>
   )
