@@ -248,7 +248,8 @@ export function resolveEmployeeModuleFlags(enabledModules: EnabledModules): Empl
     scheduling: isModuleEnabled(enabledModules, CompanyModuleKeys.Scheduling),
     incidents: isIncidentsEnabled(enabledModules),
     myPa: isModuleEnabled(enabledModules, CompanyModuleKeys.MyPa),
-    paperless: isModuleEnabled(enabledModules, CompanyModuleKeys.Paperless, false),
+    // Forms are part of Workforce: they follow the Workforce switch (the old separate paperless key is ignored).
+    paperless: isModuleEnabled(enabledModules, CompanyModuleKeys.Employees),
     payroll: isModuleEnabled(enabledModules, CompanyModuleKeys.Payroll),
     contractors: isModuleEnabled(enabledModules, CompanyModuleKeys.Contractors),
     messaging: isModuleEnabled(enabledModules, CompanyModuleKeys.Messaging),
@@ -326,7 +327,8 @@ export function resolveHrNavFlags(enabledModules: EnabledModules, financeEntitle
     properties,
     farms: isModuleEnabled(enabledModules, CompanyModuleKeys.Farms, false),
     incidents: isIncidentsEnabled(enabledModules),
-    paperless: isModuleEnabled(enabledModules, CompanyModuleKeys.Paperless, false),
+    // Forms are part of Workforce: they follow the Workforce switch (the old separate paperless key is ignored).
+    paperless: isModuleEnabled(enabledModules, CompanyModuleKeys.Employees),
     reports: isModuleEnabled(enabledModules, CompanyModuleKeys.Reports),
     scheduling,
     myPa: isModuleEnabled(enabledModules, CompanyModuleKeys.MyPa),

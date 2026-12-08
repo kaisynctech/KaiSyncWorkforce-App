@@ -543,7 +543,7 @@ export default function OverviewPage() {
           </button>
         </div>
 
-        {isModuleEnabled(dashCompany?.enabled_modules, 'paperless', false) && (
+        {isModuleEnabled(dashCompany?.enabled_modules, 'employees') && (
           <DailyCheckPrompt ids={officeIds} ready={!loading && !!companyId && !!employeeId} version={`${isClockedIn}|${clockInTimeRef.current ?? ''}`} />
         )}
 
