@@ -42,7 +42,7 @@ export function DailyCheckPrompt({ ids, ready, version }: {
   return (
     <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
       <div className="flex items-start gap-3">
-        <span className="material-icons-outlined mt-0.5 text-[22px] text-amber-700">health_and_safety</span>
+        <span className="material-icons mt-0.5 text-[22px] text-amber-700">health_and_safety</span>
         <div className="min-w-0 flex-1">
           <p className="text-[14px] font-semibold text-slate-900">Daily PPE check</p>
           <p className="mt-0.5 text-[12.5px] text-slate-700">

@@ -39,7 +39,7 @@ export default function VerifyPage() {
     return (
       <div className="flex h-full flex-col">
         <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
-          <button type="button" onClick={() => setOpen(null)} className="material-icons-outlined text-[22px] text-slate-500" aria-label="Back">arrow_back</button>
+          <button type="button" onClick={() => setOpen(null)} className="material-icons text-[22px] text-slate-500" aria-label="Back">arrow_back</button>
           <h1 className="flex-1 text-[16px] font-semibold text-slate-900">{open.data.employee?.name ?? 'PPE check'}</h1>
         </div>
         <div className="flex-1 overflow-y-auto">
@@ -66,7 +66,7 @@ export default function VerifyPage() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
-        <Link href="/dashboard/employee/forms" className="material-icons-outlined text-[22px] text-slate-500" aria-label="Back">arrow_back</Link>
+        <Link href="/dashboard/employee/forms" className="material-icons text-[22px] text-slate-500" aria-label="Back">arrow_back</Link>
         <h1 className="flex-1 text-[16px] font-semibold text-slate-900">PPE checks · my team</h1>
         <input type="date" value={day} onChange={e => setDay(e.target.value)} className="h-8 rounded-lg border border-slate-300 px-2 text-[12px]" />
       </div>

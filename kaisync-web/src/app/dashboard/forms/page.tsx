@@ -269,7 +269,7 @@ export default function HrFormsPage() {
         {daily && <Link href="/dashboard/employee/forms/ppe" className="flex h-8 items-center rounded-lg border border-slate-300 px-3 text-[12.5px] font-medium text-slate-700">My PPE check</Link>}
         {templates.some(t => t.kind === 'register') && <Link href="/dashboard/employee/forms/talk" className="flex h-8 items-center rounded-lg bg-[#1E3A5F] px-3 text-[12.5px] font-semibold text-white">Run a toolbox talk</Link>}
         <button type="button" onClick={() => void exportExcel()} disabled={loading} className="flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-[12.5px] font-medium text-slate-700">
-          <span className="material-icons-outlined text-[16px]">download</span>Excel
+          <span className="material-icons text-[16px]">download</span>Excel
         </button>
       </div>
 
@@ -413,7 +413,7 @@ export default function HrFormsPage() {
                 {open.kind === 'register' ? `Toolbox talk · ${open.data.topic ?? ''}` : open.kind === 'daily_check' ? `${open.name} · ${open.data.employee?.name ?? ''}` : open.name}
               </h2>
               {open.kind !== 'form' && <button type="button" onClick={() => void pdf(open.id)} className="rounded-md border border-slate-300 px-2.5 py-1 text-[12px] font-semibold text-slate-700">PDF</button>}
-              <button type="button" onClick={() => setOpen(null)} className="material-icons-outlined text-[22px] text-slate-500" aria-label="Close">close</button>
+              <button type="button" onClick={() => setOpen(null)} className="material-icons text-[22px] text-slate-500" aria-label="Close">close</button>
             </div>
             <div className="flex-1 space-y-3 overflow-y-auto p-4">
               {open.kind === 'daily_check' && (

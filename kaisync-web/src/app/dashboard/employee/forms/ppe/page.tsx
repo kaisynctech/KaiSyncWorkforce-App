@@ -58,7 +58,7 @@ export default function PpeCheckPage() {
 
   const header = (
     <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
-      <Link href="/dashboard/employee/forms" className="material-icons-outlined text-[22px] text-slate-500" aria-label="Back">arrow_back</Link>
+      <Link href="/dashboard/employee/forms" className="material-icons text-[22px] text-slate-500" aria-label="Back">arrow_back</Link>
       <h1 className="flex-1 text-[16px] font-semibold text-slate-900">{today?.name ?? 'Daily PPE check'}</h1>
       {today && !today.submission_id && step < 3 && <span className="text-[12px] text-slate-500">{step} of 2</span>}
     </div>
@@ -80,7 +80,7 @@ export default function PpeCheckPage() {
         <div className="mx-auto w-full max-w-lg space-y-3 p-4">
           <Card>
             <div className="flex items-start gap-3">
-              <span className={`material-icons-outlined text-[28px] ${f.length ? 'text-red-600' : 'text-emerald-600'}`}>{f.length ? 'report' : 'task_alt'}</span>
+              <span className={`material-icons text-[28px] ${f.length ? 'text-red-600' : 'text-emerald-600'}`}>{f.length ? 'report' : 'task_alt'}</span>
               <div className="min-w-0 flex-1">
                 <p className="text-[14px] font-semibold text-slate-900">PPE check done for {dayLabel(today.day)}</p>
                 <p className="mt-0.5 text-[12.5px] text-slate-600">Submitted at {timeOf(today.submitted_at ?? now)}.</p>

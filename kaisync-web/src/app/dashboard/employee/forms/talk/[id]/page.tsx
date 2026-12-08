@@ -84,7 +84,7 @@ export default function TalkPage() {
     return (
       <div className="flex h-full flex-col">
         <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
-          <button type="button" onClick={() => { setSigning(null); setSig(null) }} className="material-icons-outlined text-[22px] text-slate-500" aria-label="Back">arrow_back</button>
+          <button type="button" onClick={() => { setSigning(null); setSig(null) }} className="material-icons text-[22px] text-slate-500" aria-label="Back">arrow_back</button>
           <h1 className="flex-1 text-[16px] font-semibold text-slate-900">Sign the register</h1>
         </div>
         <div className="mx-auto w-full max-w-lg space-y-3 p-4">
@@ -104,7 +104,7 @@ export default function TalkPage() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
-        <Link href="/dashboard/employee/forms" className="material-icons-outlined text-[22px] text-slate-500" aria-label="Back">arrow_back</Link>
+        <Link href="/dashboard/employee/forms" className="material-icons text-[22px] text-slate-500" aria-label="Back">arrow_back</Link>
         <h1 className="flex-1 truncate text-[16px] font-semibold text-slate-900">Toolbox talk</h1>
         <StatusPill status={rec.status} />
       </div>
@@ -138,7 +138,7 @@ export default function TalkPage() {
                       </td>
                       {editable && (
                         <td className="w-7 py-2 text-right">
-                          <button type="button" disabled={busy} onClick={() => void run('employee_register_remove', { p_key: a.key })} className="material-icons-outlined text-[18px] text-slate-400" aria-label={`Remove ${a.name}`}>close</button>
+                          <button type="button" disabled={busy} onClick={() => void run('employee_register_remove', { p_key: a.key })} className="material-icons text-[18px] text-slate-400" aria-label={`Remove ${a.name}`}>close</button>
                         </td>
                       )}
                     </tr>

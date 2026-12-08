@@ -45,7 +45,7 @@ export default function NewTalkPage() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
-        <Link href="/dashboard/employee/forms" className="material-icons-outlined text-[22px] text-slate-500" aria-label="Back">arrow_back</Link>
+        <Link href="/dashboard/employee/forms" className="material-icons text-[22px] text-slate-500" aria-label="Back">arrow_back</Link>
         <h1 className="flex-1 text-[16px] font-semibold text-slate-900">New toolbox talk</h1>
       </div>
       <div className="mx-auto w-full max-w-lg space-y-3 p-4">

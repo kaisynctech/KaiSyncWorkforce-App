@@ -71,7 +71,7 @@ export function FormsToday() {
         {home.register_template_id && (
           <Link href="/dashboard/employee/forms/talk" className={row}>
             <span className="text-[13px] font-semibold text-[#1E3A5F]">+ Run a toolbox talk</span>
-            <span className="material-icons-outlined text-[18px] text-slate-400">chevron_right</span>
+            <span className="material-icons text-[18px] text-slate-400">chevron_right</span>
           </Link>
         )}
       </div>
