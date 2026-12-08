@@ -8,9 +8,11 @@ import { ResponsiveDataView, DataCard, DataCardTitle, DataCardMeta } from '@/com
 import { createClient } from '@/lib/supabase/client'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { useEmployeeModuleGate } from '@/lib/employee-module-gate'
+import { FormsToday } from '@/components/forms/FormsToday'
 
 interface FormTemplate {
   id: string
+  kind?: string
   name: string
   description: string | null
   created_at: string
@@ -63,8 +65,12 @@ export default function FormsPage() {
       ])
 
       if (tmplRes.error) throw tmplRes.error
-      setTemplates((tmplRes.data as FormTemplate[]) ?? [])
+      // The PPE check and toolbox talk have their own screens (Today, above).
+      const plain = ((tmplRes.data as FormTemplate[]) ?? []).filter(t => !t.kind || t.kind === 'form')
+      setTemplates(plain)
+      const plainIds = new Set(plain.map(t => t.id))
       const subs = ((subRes.data as Submission[]) ?? [])
+        .filter(s => plainIds.has(s.template_id))
         .slice()
         .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))
         .slice(0, 20)
@@ -118,6 +124,8 @@ export default function FormsPage() {
           </div>
         )}
 
+        <FormsToday />
+
         <div className="flex items-center gap-2">
           <ResetFiltersButton disabled={!hasFilters} onReset={resetFilters} />
         </div>
@@ -127,7 +135,7 @@ export default function FormsPage() {
           {templates.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 gap-2 text-text-secondary">
               <span className="material-icons text-[48px] text-text-disabled">description</span>
-              <p className="text-[14px]">No forms available.</p>
+              <p className="text-[14px]">No other forms.</p>
             </div>
           ) : (
             <div className="bg-surface border border-divider rounded-xl">

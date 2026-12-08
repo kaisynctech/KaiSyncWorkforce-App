@@ -10,6 +10,7 @@ import { type QueuedPunch, getQueue, enqueue, shouldQueuePunchFailure, isSession
 import { flushQueuedPunchesFor } from '@/lib/punch-replay'
 import { flushClockTrail, logClockStep, type ClockStep } from '@/lib/clock-trail'
 import { FinishTimeCard, LateArrivalCard, ReminderSetupBar, StillWorkingCard } from '@/components/attendance/ClockReminders'
+import { DailyCheckPrompt } from '@/components/forms/DailyCheckPrompt'
 import {
   loadCompanyWorkspace,
   loadEmployeeWorkspace,
@@ -1425,6 +1426,7 @@ export default function EmployeeOverviewPage() {
         {showClockCard && <ReminderSetupBar ids={workerIds} ready={showClockCard} />}
         {showClockCard && <FinishTimeCard ids={workerIds} ready={showClockCard} />}
         {showClockCard && <LateArrivalCard ids={workerIds} ready={showClockCard && !loading} version={`${isClockedIn}|${lastPunch?.date_time ?? ''}`} />}
+        {showWorkspace && modules.paperless && <DailyCheckPrompt ids={workerIds} ready={!loading} version={`${isClockedIn}|${lastPunch?.date_time ?? ''}`} />}
         {showClockCard && (
           <StillWorkingCard
             ids={workerIds}

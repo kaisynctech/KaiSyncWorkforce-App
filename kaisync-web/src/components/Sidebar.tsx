@@ -60,6 +60,7 @@ const NAV_SECTIONS: NavSection[] = [
       { label: 'Work Teams',     href: '/dashboard/work-teams',     icon: 'groups',          flag: 'workTeams' },
       { label: 'Leave',          href: '/dashboard/leave',          icon: 'event_available', flag: 'leave' },
       { label: 'Attendance',     href: '/dashboard/attendance',     icon: 'schedule',        flag: 'attendance' },
+      { label: 'Forms',          href: '/dashboard/forms',          icon: 'assignment',      flag: 'paperless' },
       { label: 'Team Punch',     href: '/dashboard/team-punch',     icon: 'punch_clock',     flag: 'teamPunch' },
       { label: 'Time Templates', href: '/dashboard/time-templates', icon: 'access_time',     flag: 'timeTemplates' },
       { label: 'Scheduling',     href: '/dashboard/scheduling',     icon: 'calendar_month',  flag: 'scheduling' },

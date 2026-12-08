@@ -284,6 +284,8 @@ export type HrNavFlags = {
   properties: boolean
   farms: boolean
   incidents: boolean
+  /** Paperless forms (PPE checks, toolbox talks, custom forms). */
+  paperless: boolean
   reports: boolean
   scheduling: boolean
   myPa: boolean
@@ -324,6 +326,7 @@ export function resolveHrNavFlags(enabledModules: EnabledModules, financeEntitle
     properties,
     farms: isModuleEnabled(enabledModules, CompanyModuleKeys.Farms, false),
     incidents: isIncidentsEnabled(enabledModules),
+    paperless: isModuleEnabled(enabledModules, CompanyModuleKeys.Paperless, false),
     reports: isModuleEnabled(enabledModules, CompanyModuleKeys.Reports),
     scheduling,
     myPa: isModuleEnabled(enabledModules, CompanyModuleKeys.MyPa),
