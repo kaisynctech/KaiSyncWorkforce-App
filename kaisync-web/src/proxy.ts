@@ -73,8 +73,10 @@ export async function proxy(request: NextRequest) {
         !pathname.startsWith('/dashboard/messages')) {
       return NextResponse.redirect(new URL('/dashboard/employee/overview', request.url))
     }
-    // HR/managers cannot access employee portal routes
-    if (isHR && isEmployeePortalPath) {
+    // HR/managers cannot access employee portal routes, except the forms screens
+    // (office staff also do their PPE check, run toolbox talks and sign registers).
+    const isSharedFormsPath = pathname === '/dashboard/employee/forms' || pathname.startsWith('/dashboard/employee/forms/')
+    if (isHR && isEmployeePortalPath && !isSharedFormsPath) {
       return NextResponse.redirect(new URL('/dashboard/overview', request.url))
     }
   }

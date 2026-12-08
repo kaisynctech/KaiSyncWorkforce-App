@@ -10,6 +10,9 @@ import { EMPLOYEE_SAFE_SELECT } from '@/lib/employee-columns'
 import type { Employee } from '@/types/database'
 import { PwaInstallButton } from '@/components/PwaInstallButton'
 import { WorkspaceSetupBanner } from '@/components/WorkspaceSetupBanner'
+import { DailyCheckPrompt } from '@/components/forms/DailyCheckPrompt'
+import { useDashboardCompany } from '@/components/DashboardCompanyContext'
+import { isModuleEnabled } from '@/lib/company-modules'
 import {
   hiddenCommercial,
   initialCommercial,
@@ -94,6 +97,8 @@ export default function OverviewPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [now, setNow] = useState(() => new Date())
+  const { company: dashCompany } = useDashboardCompany()
+  const officeIds = useCallback(() => ({ companyId: cIdRef.current || companyId || null, employeeId: eIdRef.current || employeeId || null, token: null }), [companyId, employeeId])
 
   // Tick clock every minute
   useEffect(() => {
@@ -537,6 +542,10 @@ export default function OverviewPage() {
             {punchLoading ? '…' : isClockedIn ? 'Clock Out' : 'Clock In'}
           </button>
         </div>
+
+        {isModuleEnabled(dashCompany?.enabled_modules, 'paperless', false) && (
+          <DailyCheckPrompt ids={officeIds} ready={!loading && !!companyId && !!employeeId} version={`${isClockedIn}|${clockInTimeRef.current ?? ''}`} />
+        )}
 
         <PwaInstallButton
           variant="banner"

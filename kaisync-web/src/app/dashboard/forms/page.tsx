@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useDashboardCompany } from '@/components/DashboardCompanyContext'
@@ -265,6 +266,8 @@ export default function HrFormsPage() {
           ))}
         </div>
         <span className="flex-1" />
+        {daily && <Link href="/dashboard/employee/forms/ppe" className="flex h-8 items-center rounded-lg border border-slate-300 px-3 text-[12.5px] font-medium text-slate-700">My PPE check</Link>}
+        {templates.some(t => t.kind === 'register') && <Link href="/dashboard/employee/forms/talk" className="flex h-8 items-center rounded-lg bg-[#1E3A5F] px-3 text-[12.5px] font-semibold text-white">Run a toolbox talk</Link>}
         <button type="button" onClick={() => void exportExcel()} disabled={loading} className="flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-[12.5px] font-medium text-slate-700">
           <span className="material-icons-outlined text-[16px]">download</span>Excel
         </button>
