@@ -132,6 +132,7 @@ export default function FormsPage() {
 
         <FormsToday />
 
+        {templates.length > 0 && <>
         <div className="flex items-center gap-2">
           <ResetFiltersButton disabled={!hasFilters} onReset={resetFilters} />
         </div>
@@ -200,6 +201,8 @@ export default function FormsPage() {
             </div>
           )}
         </div>
+
+        </>}
 
         {submissions.length > 0 && (
           <div>
