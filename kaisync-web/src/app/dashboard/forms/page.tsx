@@ -4,30 +4,21 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useDashboardCompany } from '@/components/DashboardCompanyContext'
-import { SignaturePad } from '@/components/SignaturePad'
-import { Card, ErrorLine, PrimaryButton, StatusPill } from '@/components/forms/FormBits'
-import { DailyCheckView, VerifyPanel } from '@/components/forms/DailyCheckView'
-import { MONEY_TD, MONEY_TH } from '@/components/ui/StatusFilterTabs'
-import { companyLetterhead } from '@/lib/letterhead'
-import { buildPpePdf, buildRegisterPdf } from '@/lib/forms-pdf'
+import { StatusPill } from '@/components/forms/FormBits'
+import { FormDrawer } from '@/components/forms/FormDrawer'
 import {
-  allItems, ANSWER_LABEL, dayLabel, formError, timeOf,
-  type Answer, type DailyCheckConfig, type FormRecord, type FormStatus, type Prefill, type RegisterConfig,
-} from '@/lib/digital-forms'
+  addDays, DateRangeButton, inTime, ListFooter, optionsOf, PickFilter, StatusPills, TextFilter, TimeFilter, todayStr, dayOf,
+} from '@/components/forms/ListParts'
+import { MONEY_TD, MONEY_TH } from '@/components/ui/StatusFilterTabs'
+import { DEFAULT_PAGE_SIZE } from '@/lib/list-pagination'
+import { loadFormRecord, saveFormPdf, type OfficeTemplate } from '@/lib/forms-office'
+import { allItems, ANSWER_LABEL, dayLabel, formError, STATUS_TEXT, timeOf, type Answer, type FormRecord, type FormStatus, type Prefill } from '@/lib/digital-forms'
 import { cn } from '@/lib/utils'
 
-const TZ = 'Africa/Johannesburg'
-const dayOf = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso))
-const todayStr = () => dayOf(new Date().toISOString())
-const addDays = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
-
-type Tab = 'ppe' | 'talks' | 'all'
-type Preset = 'today' | 'yesterday' | 'week' | 'month' | 'custom'
-type Template = { id: string; name: string; kind: 'form' | 'daily_check' | 'register'; config: DailyCheckConfig & RegisterConfig }
+type View = 'ppe' | 'talks' | 'all'
 type Emp = {
   id: string; name: string | null; surname: string | null; employee_number: string | null; employee_code: string | null
-  branch_id: string | null; branch: string | null; manager_id: string | null; position: string | null
-  id_number: string | null; phone: string | null; is_active: boolean | null
+  branch_id: string | null; branch: string | null; manager_id: string | null; is_active: boolean | null
 }
 type SubLite = {
   id: string; template_id: string; submitted_by: string; form_date: string | null; status: FormStatus; failed_items: string[]
@@ -37,25 +28,37 @@ type SubLite = {
 }
 type Talk = SubLite & { attendees: { key: string; name: string; employee_id?: string; signature?: string; signed_at?: string; manual?: boolean; id_number?: string; phone?: string }[] }
 type PpeRow = {
-  key: string; emp: Emp | null; employeeId: string; day: string; name: string; number: string; site: string
-  clockedIn: string | null; sub: SubLite | null; status: FormStatus | 'not_done'; supervisor: string
+  key: string; employeeId: string; day: string; name: string; number: string; site: string; supervisor: string
+  clockedIn: string | null; sub: SubLite | null; status: FormStatus | 'not_done'
 }
-type Filter = 'all' | 'not_done' | 'failed' | 'to_verify' | 'cleared' | 'not_cleared'
 
 const LITE = 'id, template_id, submitted_by, form_date, status, failed_items, submitted_at, verified_at, signed_off_at, '
   + 'verifier:verification->>name, comment:verification->>comment, cleared:verification->answers->>cleared, '
   + 'employee:data->employee, answers:data->answers, topic:data->>topic, site:data->>site, presenter:data->>presenter, signoff_name:signoff->>name'
 
+const PPE_STATUS = [
+  { id: 'not_done', label: 'Not done' }, { id: 'to_verify', label: 'To verify' },
+  { id: 'cleared', label: 'Cleared' }, { id: 'not_cleared', label: 'Not cleared' },
+]
+const EMPTY = {
+  emp: '', site: [] as string[], inFrom: '', inTo: '', chkFrom: '', chkTo: '', failed: [] as string[], sup: [] as string[],
+  verFrom: '', verTo: '', status: [] as string[],
+  topic: '', tSite: [] as string[], presenter: [] as string[], signed: [] as string[], signoff: [] as string[], tStatus: [] as string[],
+  form: [] as string[], by: '', aStatus: [] as string[],
+}
+
 export default function HrFormsPage() {
   const { company } = useDashboardCompany()
   const companyId = company?.id ?? null
-  const [tab, setTab] = useState<Tab>('ppe')
-  const [preset, setPreset] = useState<Preset>('today')
+  const [view, setView] = useState<View>('ppe')
   const [from, setFrom] = useState(todayStr())
   const [to, setTo] = useState(todayStr())
-  const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
-  const [templates, setTemplates] = useState<Template[]>([])
+  const [pill, setPill] = useState('all')
+  const [f, setF] = useState(EMPTY)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
+  const [templates, setTemplates] = useState<OfficeTemplate[]>([])
   const [emps, setEmps] = useState<Emp[]>([])
   const [branches, setBranches] = useState<Record<string, string>>({})
   const [subs, setSubs] = useState<SubLite[]>([])
@@ -66,15 +69,7 @@ export default function HrFormsPage() {
   const [err, setErr] = useState<string | null>(null)
   const [open, setOpen] = useState<FormRecord | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-
-  function choose(p: Preset) {
-    setPreset(p)
-    const t = todayStr()
-    if (p === 'today') { setFrom(t); setTo(t) }
-    if (p === 'yesterday') { setFrom(addDays(t, -1)); setTo(addDays(t, -1)) }
-    if (p === 'week') { const dow = (new Date(`${t}T12:00:00Z`).getUTCDay() + 6) % 7; setFrom(addDays(t, -dow)); setTo(t) }
-    if (p === 'month') { setFrom(`${t.slice(0, 8)}01`); setTo(t) }
-  }
+  const patch = (p: Partial<typeof EMPTY>) => { setF(prev => ({ ...prev, ...p })); setPage(1) }
 
   const load = useCallback(async () => {
     if (!companyId) return
@@ -96,13 +91,13 @@ export default function HrFormsPage() {
     try {
       const [tRes, eRes, bRes] = await Promise.all([
         sb.from('workflow_form_templates').select('id, name, kind, config').eq('company_id', companyId),
-        sb.from('employees').select('id, name, surname, employee_number, employee_code, branch_id, branch, manager_id, position, id_number, phone, is_active').eq('company_id', companyId),
+        all<Emp>((a, b) => sb.from('employees').select('id, name, surname, employee_number, employee_code, branch_id, branch, manager_id, is_active').eq('company_id', companyId).order('id').range(a, b)),
         sb.from('branches').select('id, name').eq('company_id', companyId),
       ])
       if (tRes.error) throw tRes.error
-      const tpl = (tRes.data as Template[]) ?? []
+      const tpl = (tRes.data as OfficeTemplate[]) ?? []
       setTemplates(tpl)
-      setEmps((eRes.data as Emp[]) ?? [])
+      setEmps(eRes)
       setBranches(Object.fromEntries(((bRes.data as { id: string; name: string }[]) ?? []).map(b => [b.id, b.name])))
       const daily = tpl.find(t => t.kind === 'daily_check')
       const regIds = tpl.filter(t => t.kind === 'register').map(t => t.id)
@@ -128,12 +123,13 @@ export default function HrFormsPage() {
     setLoading(false)
   }, [companyId, from, to])
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- load on ready (same as other portal screens)
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load on ready (same as other office lists)
   useEffect(() => { void load() }, [load])
 
   const daily = templates.find(t => t.kind === 'daily_check') ?? null
+  const hasTalks = templates.some(t => t.kind === 'register')
   const empById = useMemo(() => Object.fromEntries(emps.map(e => [e.id, e])), [emps])
-  const fullName = (e: Emp | null | undefined) => (e ? `${e.name ?? ''} ${e.surname ?? ''}`.trim() : '')
+  const fullName = useCallback((e: Emp | null | undefined) => (e ? `${e.name ?? ''} ${e.surname ?? ''}`.trim() : ''), [])
 
   const ppeRows = useMemo<PpeRow[]>(() => {
     if (!daily) return []
@@ -141,10 +137,10 @@ export default function HrFormsPage() {
     const make = (employeeId: string, day: string): PpeRow => {
       const e = empById[employeeId] ?? null
       return {
-        key: `${employeeId}|${day}`, emp: e, employeeId, day, name: fullName(e) || 'Unknown',
+        key: `${employeeId}|${day}`, employeeId, day, name: fullName(e) || 'Unknown',
         number: e?.employee_number || e?.employee_code || '', site: (e?.branch_id && branches[e.branch_id]) || e?.branch || '',
-        clockedIn: ins[`${employeeId}|${day}`] ?? null, sub: null, status: 'not_done',
         supervisor: fullName(e?.manager_id ? empById[e.manager_id] : null),
+        clockedIn: ins[`${employeeId}|${day}`] ?? null, sub: null, status: 'not_done',
       }
     }
     for (const k of Object.keys(ins)) {
@@ -158,57 +154,78 @@ export default function HrFormsPage() {
       const row = map.get(k) ?? make(s.submitted_by, s.form_date)
       row.sub = s
       row.status = s.status
-      if (s.employee) { row.name = s.employee.name || row.name; row.site = s.employee.site || row.site; row.number = s.employee.number || row.number }
+      if (s.employee) {
+        row.name = s.employee.name || row.name
+        row.site = s.employee.site || row.site
+        row.number = s.employee.number || row.number
+        row.supervisor = s.employee.supervisor || row.supervisor
+      }
       map.set(k, row)
     }
-    return [...map.values()].sort((a, b) => b.day.localeCompare(a.day) || (a.status === 'not_done' ? -1 : 0) - (b.status === 'not_done' ? -1 : 0) || a.name.localeCompare(b.name))
-  }, [daily, subs, ins, empById, branches]) // eslint-disable-line react-hooks/exhaustive-deps
+    return [...map.values()].sort((a, b) => b.day.localeCompare(a.day) || a.name.localeCompare(b.name))
+  }, [daily, subs, ins, empById, branches, fullName])
 
-  const counts = useMemo(() => ({
-    all: ppeRows.length,
-    not_done: ppeRows.filter(r => r.status === 'not_done').length,
-    failed: ppeRows.filter(r => (r.sub?.failed_items.length ?? 0) > 0).length,
-    to_verify: ppeRows.filter(r => r.status === 'to_verify').length,
-    cleared: ppeRows.filter(r => r.status === 'cleared').length,
-    not_cleared: ppeRows.filter(r => r.status === 'not_cleared').length,
-  }), [ppeRows])
+  const q = search.trim().toLowerCase()
+  const has = (s: string) => !q || s.toLowerCase().includes(q)
+  const failedOf = (r: PpeRow) => r.sub?.failed_items ?? []
 
-  const shownPpe = ppeRows.filter(r =>
-    (filter === 'all' || (filter === 'failed' ? (r.sub?.failed_items.length ?? 0) > 0 : r.status === filter))
-    && (!search || `${r.name} ${r.number} ${r.site}`.toLowerCase().includes(search.toLowerCase())))
-  const shownTalks = talks.filter(t => !search || `${t.topic} ${t.site} ${t.presenter}`.toLowerCase().includes(search.toLowerCase()))
+  // PPE: search + column filters first, then the pills count what is left.
+  const ppeFiltered = ppeRows.filter(r =>
+    has(`${r.name} ${r.number} ${r.site} ${r.supervisor}`)
+    && (!f.emp || `${r.name} ${r.number}`.toLowerCase().includes(f.emp.toLowerCase()))
+    && (f.site.length === 0 || f.site.includes(r.site))
+    && inTime(r.clockedIn, f.inFrom, f.inTo)
+    && inTime(r.sub?.submitted_at, f.chkFrom, f.chkTo)
+    && (f.failed.length === 0 || (f.failed.includes('__any') && failedOf(r).length > 0) || (f.failed.includes('__none') && r.sub && failedOf(r).length === 0) || failedOf(r).some(x => f.failed.includes(x)))
+    && (f.sup.length === 0 || f.sup.includes(r.sub?.verifier || r.supervisor))
+    && inTime(r.sub?.verified_at, f.verFrom, f.verTo)
+    && (f.status.length === 0 || f.status.includes(r.status)))
+  const ppeCounts = {
+    all: ppeFiltered.length,
+    not_done: ppeFiltered.filter(r => r.status === 'not_done').length,
+    failed: ppeFiltered.filter(r => failedOf(r).length > 0).length,
+    to_verify: ppeFiltered.filter(r => r.status === 'to_verify').length,
+    cleared: ppeFiltered.filter(r => r.status === 'cleared').length,
+  }
+  const ppeShown = ppeFiltered.filter(r => pill === 'all' || (pill === 'failed' ? failedOf(r).length > 0 : r.status === pill))
+
+  const talkFiltered = talks.filter(t => {
+    const signed = t.attendees.filter(a => a.signature).length
+    const signedOpt = signed === t.attendees.length ? 'all' : 'some'
+    return has(`${t.topic} ${t.site} ${t.presenter}`)
+      && (!f.topic || (t.topic ?? '').toLowerCase().includes(f.topic.toLowerCase()))
+      && (f.tSite.length === 0 || f.tSite.includes(t.site ?? ''))
+      && (f.presenter.length === 0 || f.presenter.includes(t.presenter ?? ''))
+      && (f.signed.length === 0 || f.signed.includes(signedOpt))
+      && (f.signoff.length === 0 || f.signoff.includes(t.signoff_name ?? ''))
+      && (f.tStatus.length === 0 || f.tStatus.includes(t.status))
+  })
+  const talkCounts = { all: talkFiltered.length, to_sign: talkFiltered.filter(t => t.status !== 'signed').length, signed: talkFiltered.filter(t => t.status === 'signed').length }
+  const talkShown = talkFiltered.filter(t => pill === 'all' || (pill === 'signed' ? t.status === 'signed' : t.status !== 'signed'))
+
   const tplName = (id: string) => templates.find(t => t.id === id)?.name ?? 'Form'
-  const shownAll = subs.filter(s => !search || `${tplName(s.template_id)} ${s.employee?.name ?? ''} ${s.topic ?? ''} ${fullName(empById[s.submitted_by])}`.toLowerCase().includes(search.toLowerCase()))
+  const byName = (s: SubLite) => s.employee?.name ?? s.presenter ?? fullName(empById[s.submitted_by])
+  const allFiltered = subs.filter(s =>
+    has(`${tplName(s.template_id)} ${byName(s)} ${s.topic ?? ''}`)
+    && (f.form.length === 0 || f.form.includes(tplName(s.template_id)))
+    && (!f.by || byName(s).toLowerCase().includes(f.by.toLowerCase()))
+    && (f.aStatus.length === 0 || f.aStatus.includes(s.status)))
+
+  const total = view === 'ppe' ? ppeShown.length : view === 'talks' ? talkShown.length : allFiltered.length
+  const start = (Math.min(page, Math.max(1, Math.ceil(total / pageSize))) - 1) * pageSize
+  const slice = <T,>(rows: T[]) => rows.slice(start, start + pageSize)
+  const hasFilters = JSON.stringify(f) !== JSON.stringify(EMPTY) || !!search || pill !== 'all'
   const multiDay = from !== to
 
   async function openSub(id: string) {
-    const { data, error } = await createClient().from('workflow_form_submissions').select('*').eq('id', id).single()
-    if (error || !data) { setErr(formError(error)); return null }
-    const t = templates.find(x => x.id === (data as { template_id: string }).template_id)
-    const rec = { ...(data as object), kind: t?.kind ?? 'form', name: t?.name ?? 'Form', config: t?.config ?? {} } as FormRecord
-    setOpen(rec)
-    return rec
+    try { setOpen(await loadFormRecord(createClient(), id, templates)) } catch (e) { setErr(formError(e as { message?: string })) }
   }
-
   async function pdf(id: string) {
     if (!companyId) return
     setBusy(`pdf:${id}`)
-    try {
-      const { data } = await createClient().from('workflow_form_submissions').select('*').eq('id', id).single()
-      const t = templates.find(x => x.id === (data as { template_id: string }).template_id)
-      const rec = { ...(data as object), kind: t?.kind, name: t?.name, config: t?.config ?? {} } as FormRecord
-      const lh = await companyLetterhead(createClient(), companyId, company?.name ?? '')
-      if (rec.kind === 'register') {
-        const doc = buildRegisterPdf(lh, rec, eid => { const e = empById[eid]; return e ? { id_number: e.id_number, phone: e.phone, number: e.employee_number } : null })
-        doc.save(`Toolbox talk - ${rec.data.topic ?? ''} - ${rec.form_date}.pdf`)
-      } else {
-        const doc = buildPpePdf(lh, rec)
-        doc.save(`PPE check - ${rec.data.employee?.name ?? ''} - ${rec.form_date}.pdf`)
-      }
-    } catch (e) { setErr(formError(e as { message?: string })) }
+    try { await saveFormPdf(createClient(), companyId, company?.name ?? '', await loadFormRecord(createClient(), id, templates)) } catch (e) { setErr(formError(e as { message?: string })) }
     setBusy(null)
   }
-
   async function remind(ids: string[]) {
     if (!companyId || !ids.length) return
     setBusy('remind')
@@ -221,27 +238,30 @@ export default function HrFormsPage() {
   async function exportExcel() {
     const XLSX = await import('xlsx')
     const wb = XLSX.utils.book_new()
-    if (tab !== 'talks' && daily) {
+    if (view !== 'talks' && daily) {
       const items = allItems(daily.config)
-      const rows = shownPpe.map(r => {
+      const rows = ppeShown.map(r => {
         const o: Record<string, string> = {
-          Date: r.day, Employee: r.name, 'Employee number': r.number, Site: r.site, 'Clocked in': timeOf(r.clockedIn),
-          'PPE check': r.sub ? timeOf(r.sub.submitted_at) : 'Not done',
+          Date: r.day, Employee: r.name, 'Employee number': r.number, Site: r.site, Supervisor: r.supervisor,
+          'Clocked in': timeOf(r.clockedIn), 'PPE check': r.sub ? timeOf(r.sub.submitted_at) : 'Not done',
         }
         for (const { item } of items) o[item.short ?? item.label] = r.sub?.answers?.[item.key] ? ANSWER_LABEL[r.sub.answers[item.key]] : ''
-        o['Failed items'] = r.sub?.failed_items.join(', ') ?? ''
+        o['Failed items'] = failedOf(r).join(', ')
         o['Verified by'] = r.sub?.verifier ?? ''
         o['Verified at'] = r.sub?.verified_at ? `${r.sub.verified_at.slice(0, 10)} ${timeOf(r.sub.verified_at)}` : ''
         o['Cleared to work'] = r.sub?.cleared === 'yes' ? 'Yes' : r.sub?.cleared === 'no' ? 'No' : ''
         o.Comments = r.sub?.comment ?? ''
-        o.Status = r.status === 'not_done' ? 'Not done' : r.status
+        o.Status = r.status === 'not_done' ? 'Not done' : STATUS_TEXT[r.status]
         return o
       })
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'PPE checks')
     }
-    if (tab !== 'ppe') {
-      const rows = shownTalks.flatMap(t => (t.attendees.length ? t.attendees : [null]).map((a, i) => {
-        const e = a?.employee_id ? empById[a.employee_id] : null
+    if (view !== 'ppe' && hasTalks) {
+      const ids = [...new Set(talkShown.flatMap(t => t.attendees.map(a => a.employee_id).filter(Boolean)))] as string[]
+      const { data } = ids.length ? await createClient().from('employees').select('id, id_number, phone').in('id', ids) : { data: [] }
+      const det = new Map(((data as { id: string; id_number: string | null; phone: string | null }[]) ?? []).map(e => [e.id, e]))
+      const rows = talkShown.flatMap(t => (t.attendees.length ? t.attendees : [null]).map((a, i) => {
+        const e = a?.employee_id ? det.get(a.employee_id) : null
         return {
           Date: t.form_date ?? '', Topic: t.topic ?? '', Site: t.site ?? '', 'Presented by': t.presenter ?? '', No: a ? i + 1 : '',
           Employee: a?.name ?? '', 'ID/Passport number': (a?.manual ? a.id_number : e?.id_number) ?? '', 'Contact number': (a?.manual ? a.phone : e?.phone) ?? '',
@@ -250,97 +270,130 @@ export default function HrFormsPage() {
       }))
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Toolbox talks')
     }
+    if (view === 'all') {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allFiltered.map(s => ({
+        Date: s.form_date ?? s.submitted_at.slice(0, 10), Time: timeOf(s.submitted_at), Form: tplName(s.template_id), By: byName(s),
+        Detail: s.topic ?? (s.failed_items?.length ? `No: ${s.failed_items.join(', ')}` : ''), Status: STATUS_TEXT[s.status],
+      }))), 'All forms')
+    }
     XLSX.writeFile(wb, `Forms ${from}${multiDay ? ` to ${to}` : ''}.xlsx`, { compression: true })
   }
 
-  const pill = (on: boolean) => cn('h-7 rounded-full border px-3 text-[11.5px] font-semibold', on ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white' : 'border-slate-300 bg-white text-slate-600')
-  const notDoneToday = ppeRows.filter(r => r.status === 'not_done' && r.day === todayStr())
+  const notDoneToday = ppeFiltered.filter(r => r.status === 'not_done' && r.day === todayStr())
+  const TH = `${MONEY_TH} text-left`
+  const ppeSites = optionsOf(ppeRows.map(r => r.site))
+  const ppeSups = optionsOf(ppeRows.map(r => r.sub?.verifier || r.supervisor))
+  const failedOpts = [{ id: '__any', label: 'Has failed items' }, { id: '__none', label: 'No failed items' },
+    ...(daily ? allItems(daily.config).map(({ item }) => ({ id: item.short ?? item.label, label: item.short ?? item.label })) : [])]
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-white">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
-        <h1 className="mr-2 text-[17px] font-semibold text-slate-900">Forms</h1>
-        <div className="flex gap-1">
-          {([['ppe', daily?.name ?? 'Daily PPE check'], ['talks', 'Toolbox talks'], ['all', 'All forms']] as [Tab, string][]).map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setTab(k)} className={cn('h-8 rounded-lg px-3 text-[12.5px] font-semibold', tab === k ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100')}>{l}</button>
-          ))}
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-divider bg-surface px-4 py-2.5">
+        <div>
+          <h1 className="text-[18px] font-semibold leading-tight text-text-primary">Forms</h1>
+          <p className="mt-0.5 text-[11px] text-text-secondary">Daily PPE checks and toolbox talks</p>
         </div>
-        <span className="flex-1" />
-        {daily && <Link href="/dashboard/employee/forms/ppe" className="flex h-8 items-center rounded-lg border border-slate-300 px-3 text-[12.5px] font-medium text-slate-700">My PPE check</Link>}
-        {templates.some(t => t.kind === 'register') && <Link href="/dashboard/employee/forms/talk" className="flex h-8 items-center rounded-lg bg-[#1E3A5F] px-3 text-[12.5px] font-semibold text-white">Run a toolbox talk</Link>}
-        <button type="button" onClick={() => void exportExcel()} disabled={loading} className="flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-[12.5px] font-medium text-slate-700">
-          <span className="material-icons text-[16px]">download</span>Excel
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => void exportExcel()} disabled={loading || total === 0} className="btn-outlined h-8 px-3 text-[12px] disabled:opacity-40">Export</button>
+          {daily && <Link href="/dashboard/employee/forms/ppe" className="btn-outlined inline-flex h-8 items-center px-3 text-[12px]">My PPE check</Link>}
+          {hasTalks && <Link href="/dashboard/employee/forms/talk" className="btn-primary inline-flex h-8 items-center px-3 text-[12px]">+ Toolbox talk</Link>}
+        </div>
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-divider bg-surface px-4 py-2">
+        <select value={view} onChange={e => { setView(e.target.value as View); setPill('all'); setPage(1) }}
+          className="form-input h-8 w-auto pr-8 text-[12px] font-semibold">
+          {daily && <option value="ppe">{daily.name}</option>}
+          {hasTalks && <option value="talks">Toolbox talks</option>}
+          <option value="all">All forms</option>
+        </select>
+        <DateRangeButton from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); setPage(1) }} />
+        <input value={search} onChange={e => { setSearch(e.target.value); setPage(1) }}
+          placeholder={view === 'talks' ? 'Search topic, site or presenter…' : 'Search employee, number or site…'}
+          className="form-input h-8 min-w-[160px] flex-1 text-[12px]" />
+        <button type="button" disabled={!hasFilters} onClick={() => { setF(EMPTY); setSearch(''); setPill('all'); setPage(1) }}
+          className="inline-flex h-8 items-center gap-1 rounded-md border border-divider px-2.5 text-[11px] font-medium text-text-secondary hover:bg-surface-elevated disabled:opacity-40">
+          <span className="material-icons text-[14px]">filter_alt_off</span>Reset filters
         </button>
+        {view === 'ppe' && daily && (
+          <StatusPills value={pill} onChange={v => { setPill(v); setPage(1) }} pills={[
+            { id: 'all', label: 'All', count: ppeCounts.all, tone: 'slate' },
+            { id: 'not_done', label: 'Not done', count: ppeCounts.not_done, tone: 'gray' },
+            { id: 'failed', label: 'Failed items', count: ppeCounts.failed, tone: 'red' },
+            { id: 'to_verify', label: 'To verify', count: ppeCounts.to_verify, tone: 'amber' },
+            { id: 'cleared', label: 'Cleared', count: ppeCounts.cleared, tone: 'green' },
+          ]} />
+        )}
+        {view === 'talks' && (
+          <StatusPills value={pill} onChange={v => { setPill(v); setPage(1) }} pills={[
+            { id: 'all', label: 'All', count: talkCounts.all, tone: 'slate' },
+            { id: 'to_sign', label: 'To sign off', count: talkCounts.to_sign, tone: 'amber' },
+            { id: 'signed', label: 'Signed off', count: talkCounts.signed, tone: 'green' },
+          ]} />
+        )}
+        {view === 'ppe' && pill === 'not_done' && notDoneToday.length > 0 && (
+          <button type="button" disabled={busy === 'remind'} onClick={() => void remind(notDoneToday.map(r => r.employeeId))}
+            className="h-8 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-800">
+            Remind all not done today ({notDoneToday.length})
+          </button>
+        )}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-100 px-4 py-2">
-        {([['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'This week'], ['month', 'This month']] as [Preset, string][]).map(([k, l]) => (
-          <button key={k} type="button" onClick={() => choose(k)} className={pill(preset === k)}>{l}</button>
-        ))}
-        <input type="date" value={from} onChange={e => { setPreset('custom'); setFrom(e.target.value) }} className="h-7 rounded-md border border-slate-300 px-1.5 text-[11.5px]" />
-        <span className="text-[11px] text-slate-400">to</span>
-        <input type="date" value={to} onChange={e => { setPreset('custom'); setTo(e.target.value) }} className="h-7 rounded-md border border-slate-300 px-1.5 text-[11.5px]" />
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search…" className="ml-auto h-7 w-40 rounded-md border border-slate-300 px-2 text-[12px]" />
-      </div>
-
-      {tab === 'ppe' && daily && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 py-2">
-          {([['all', 'All'], ['not_done', 'Not done'], ['failed', 'Failed items'], ['to_verify', 'To verify'], ['cleared', 'Cleared'], ['not_cleared', 'Not cleared']] as [Filter, string][])
-            .filter(([k]) => k !== 'not_cleared' || counts.not_cleared > 0)
-            .map(([k, l]) => (
-              <button key={k} type="button" onClick={() => setFilter(k)}
-                className={cn(pill(filter === k), k === 'failed' && counts.failed > 0 && filter !== k && 'border-red-300 text-red-700')}>
-                {l} ({counts[k]})
-              </button>
-            ))}
-          {notDoneToday.length > 1 && (
-            <button type="button" disabled={busy === 'remind'} onClick={() => void remind(notDoneToday.map(r => r.employeeId))}
-              className="ml-auto h-7 rounded-md border border-amber-400 bg-amber-50 px-2.5 text-[11.5px] font-semibold text-amber-800">
-              Remind all not done ({notDoneToday.length})
-            </button>
-          )}
-        </div>
-      )}
-
-      <div className="flex-1 overflow-auto px-4 pb-6">
-        {err && <div className="my-2"><ErrorLine text={err} /></div>}
-        {loading ? <p className="py-10 text-center text-[13px] text-slate-500">Loading…</p> : (
+      <div className="flex-1 overflow-auto">
+        {err && <p className="mx-4 my-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700">{err}</p>}
+        {loading ? <p className="py-16 text-center text-[12px] text-text-secondary">Loading…</p> : (
           <>
-            {tab === 'ppe' && (!daily ? (
-              <p className="py-10 text-center text-[13px] text-slate-500">No daily PPE check is set up for this company yet.</p>
+            {view === 'ppe' && (!daily ? (
+              <p className="py-16 text-center text-[12px] text-text-secondary">No daily PPE check is set up for this company.</p>
             ) : (
-              <table className="w-full min-w-[760px] border-collapse">
-                <thead className="sticky top-0 z-10 bg-slate-50">
-                  <tr className="border-b border-slate-200 text-left">
-                    <th className={MONEY_TH}>Employee</th><th className={MONEY_TH}>Site</th>{multiDay && <th className={MONEY_TH}>Date</th>}
-                    <th className={MONEY_TH}>Clocked in</th><th className={MONEY_TH}>PPE check</th><th className={MONEY_TH}>Failed items</th>
-                    <th className={MONEY_TH}>Supervisor</th><th className={MONEY_TH}>Status</th><th className={`${MONEY_TH} text-right`} />
+              <table className="w-full">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-divider bg-surface-elevated">
+                    <th className={TH}><TextFilter label="Employee" value={f.emp} onChange={v => patch({ emp: v })} placeholder="Name or number…" /></th>
+                    <th className={cn(TH, 'hidden md:table-cell')}><PickFilter label="Site" options={ppeSites} selected={f.site} onChange={v => patch({ site: v })} /></th>
+                    {multiDay && <th className={cn(TH, 'hidden sm:table-cell')}>Date</th>}
+                    <th className={cn(TH, 'hidden sm:table-cell')}><TimeFilter label="Clocked in" from={f.inFrom} to={f.inTo} onChange={(a, b) => patch({ inFrom: a, inTo: b })} /></th>
+                    <th className={TH}><TimeFilter label="PPE check" from={f.chkFrom} to={f.chkTo} onChange={(a, b) => patch({ chkFrom: a, chkTo: b })} /></th>
+                    <th className={cn(TH, 'hidden sm:table-cell')}><PickFilter label="Failed items" options={failedOpts} selected={f.failed} onChange={v => patch({ failed: v })} /></th>
+                    <th className={cn(TH, 'hidden md:table-cell')}><PickFilter label="Supervisor" options={ppeSups} selected={f.sup} onChange={v => patch({ sup: v })} /></th>
+                    <th className={cn(TH, 'hidden lg:table-cell')}><TimeFilter label="Verified" from={f.verFrom} to={f.verTo} onChange={(a, b) => patch({ verFrom: a, verTo: b })} /></th>
+                    <th className={TH}><PickFilter label="Status" options={PPE_STATUS} selected={f.status} onChange={v => patch({ status: v })} /></th>
+                    <th className={cn(MONEY_TH, 'hidden sm:table-cell')} />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {shownPpe.length === 0 && <tr><td colSpan={9} className="py-8 text-center text-[12.5px] text-slate-500">Nothing here for these dates.</td></tr>}
-                  {shownPpe.map(r => {
-                    const f = r.sub?.failed_items ?? []
+                <tbody className="divide-y divide-divider">
+                  {ppeShown.length === 0 && <tr><td colSpan={10} className="py-10 text-center text-[12px] text-text-secondary">Nothing matches.</td></tr>}
+                  {slice(ppeShown).map(r => {
+                    const fl = failedOf(r)
                     const rem = reminded[r.key]
                     return (
-                      <tr key={r.key} onClick={() => r.sub && void openSub(r.sub.id)} className={cn(r.sub && 'cursor-pointer hover:bg-slate-50', f.length > 0 && 'bg-red-50/60')}>
-                        <td className={MONEY_TD}><div className="font-semibold text-slate-900">{r.name}</div><div className="text-[10.5px] text-slate-500">{r.number}</div></td>
-                        <td className={MONEY_TD}>{r.site || '—'}</td>
-                        {multiDay && <td className={MONEY_TD}>{dayLabel(r.day)}</td>}
-                        <td className={MONEY_TD}>{timeOf(r.clockedIn)}</td>
+                      <tr key={r.key} onClick={() => r.sub && void openSub(r.sub.id)} className={cn(r.sub && 'cursor-pointer hover:bg-surface-elevated')}>
+                        <td className={MONEY_TD}>
+                          <div className="font-semibold text-text-primary">{r.name}</div>
+                          <div className="text-[10.5px] text-text-secondary">
+                            {r.number}
+                            <span className="sm:hidden">{r.clockedIn ? ` · in ${timeOf(r.clockedIn)}` : ''}{fl.length ? <span className="text-red-700"> · {fl.join(', ')}</span> : ''}</span>
+                          </div>
+                        </td>
+                        <td className={cn(MONEY_TD, 'hidden md:table-cell')}>{r.site || '—'}</td>
+                        {multiDay && <td className={cn(MONEY_TD, 'hidden sm:table-cell')}>{dayLabel(r.day)}</td>}
+                        <td className={cn(MONEY_TD, 'hidden sm:table-cell')}>{timeOf(r.clockedIn)}</td>
                         <td className={MONEY_TD}>{r.sub ? timeOf(r.sub.submitted_at) : '—'}</td>
-                        <td className={cn(MONEY_TD, f.length ? 'font-semibold text-red-700' : 'text-slate-500')}>{f.length ? f.join(', ') : r.sub ? 'none' : '—'}</td>
-                        <td className={MONEY_TD}>{r.sub?.verifier ? `${r.sub.verifier} · ${timeOf(r.sub.verified_at)}` : <span className="text-slate-400">{r.supervisor || '—'}</span>}</td>
+                        <td className={cn(MONEY_TD, 'hidden sm:table-cell', fl.length ? 'font-semibold text-red-700' : 'text-text-secondary')}>{fl.length ? fl.join(', ') : '—'}</td>
+                        <td className={cn(MONEY_TD, 'hidden md:table-cell')}>{r.sub?.verifier || r.supervisor || '—'}</td>
+                        <td className={cn(MONEY_TD, 'hidden lg:table-cell text-text-secondary')}>{r.sub?.verified_at ? timeOf(r.sub.verified_at) : '—'}</td>
                         <td className={MONEY_TD}>
                           <StatusPill status={r.status === 'not_done' ? null : r.status} />
-                          {r.status === 'not_done' && rem && <div className="text-[10px] text-slate-500">reminded {timeOf(rem)}</div>}
+                          {r.status === 'not_done' && rem && <div className="text-[10px] text-text-secondary">reminded {timeOf(rem)}</div>}
                         </td>
-                        <td className={`${MONEY_TD} text-right`} onClick={e => e.stopPropagation()}>
-                          {r.status === 'to_verify' && <button type="button" onClick={() => void openSub(r.sub!.id)} className="mr-1 rounded-md bg-[#1E3A5F] px-2 py-1 text-[11px] font-semibold text-white">Verify</button>}
-                          {r.sub && <button type="button" disabled={busy === `pdf:${r.sub.id}`} onClick={() => void pdf(r.sub!.id)} className="rounded-md border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700">PDF</button>}
-                          {r.status === 'not_done' && r.day === todayStr() && (
-                            <button type="button" disabled={busy === 'remind'} onClick={() => void remind([r.employeeId])} className="rounded-md border border-amber-400 px-2 py-1 text-[11px] font-semibold text-amber-800">Remind</button>
-                          )}
+                        <td className={cn(MONEY_TD, 'hidden text-right sm:table-cell')} onClick={e => e.stopPropagation()}>
+                          <span className="inline-flex gap-1">
+                            {r.status === 'to_verify' && <button type="button" onClick={() => void openSub(r.sub!.id)} className="rounded-md bg-[#1E3A5F] px-2 py-0.5 text-[11px] font-semibold text-white">Verify</button>}
+                            {r.sub && <button type="button" disabled={busy === `pdf:${r.sub.id}`} onClick={() => void pdf(r.sub!.id)} className="rounded-md border border-divider px-2 py-0.5 text-[11px] font-semibold text-text-primary">PDF</button>}
+                            {r.status === 'not_done' && r.day === todayStr() && (
+                              <button type="button" disabled={busy === 'remind'} onClick={() => void remind([r.employeeId])} className="rounded-md border border-amber-300 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Remind</button>
+                            )}
+                          </span>
                         </td>
                       </tr>
                     )
@@ -349,29 +402,38 @@ export default function HrFormsPage() {
               </table>
             ))}
 
-            {tab === 'talks' && (
-              <table className="mt-2 w-full min-w-[700px] border-collapse">
-                <thead className="sticky top-0 z-10 bg-slate-50">
-                  <tr className="border-b border-slate-200 text-left">
-                    <th className={MONEY_TH}>Date</th><th className={MONEY_TH}>Topic</th><th className={MONEY_TH}>Site</th><th className={MONEY_TH}>Presented by</th>
-                    <th className={MONEY_TH}>Signed</th><th className={MONEY_TH}>Sign-off</th><th className={`${MONEY_TH} text-right`} />
+            {view === 'talks' && (
+              <table className="w-full">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-divider bg-surface-elevated">
+                    <th className={TH}>Date</th>
+                    <th className={TH}><TextFilter label="Topic" value={f.topic} onChange={v => patch({ topic: v })} placeholder="Topic…" /></th>
+                    <th className={cn(TH, 'hidden md:table-cell')}><PickFilter label="Site" options={optionsOf(talks.map(t => t.site))} selected={f.tSite} onChange={v => patch({ tSite: v })} /></th>
+                    <th className={cn(TH, 'hidden sm:table-cell')}><PickFilter label="Presented by" options={optionsOf(talks.map(t => t.presenter))} selected={f.presenter} onChange={v => patch({ presenter: v })} /></th>
+                    <th className={cn(TH, 'hidden sm:table-cell')}><PickFilter label="Signed" options={[{ id: 'all', label: 'Everyone signed' }, { id: 'some', label: 'Some not signed' }]} selected={f.signed} onChange={v => patch({ signed: v })} /></th>
+                    <th className={cn(TH, 'hidden md:table-cell')}><PickFilter label="Signed off by" options={optionsOf(talks.map(t => t.signoff_name))} selected={f.signoff} onChange={v => patch({ signoff: v })} /></th>
+                    <th className={TH}><PickFilter label="Status" options={[{ id: 'open', label: 'Signing' }, { id: 'to_sign', label: 'To sign off' }, { id: 'signed', label: 'Signed off' }]} selected={f.tStatus} onChange={v => patch({ tStatus: v })} /></th>
+                    <th className={cn(MONEY_TH, 'hidden sm:table-cell')} />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {shownTalks.length === 0 && <tr><td colSpan={7} className="py-8 text-center text-[12.5px] text-slate-500">No toolbox talks for these dates.</td></tr>}
-                  {shownTalks.map(t => {
+                <tbody className="divide-y divide-divider">
+                  {talkShown.length === 0 && <tr><td colSpan={8} className="py-10 text-center text-[12px] text-text-secondary">No toolbox talks match.</td></tr>}
+                  {slice(talkShown).map(t => {
                     const signed = t.attendees.filter(a => a.signature).length
                     return (
-                      <tr key={t.id} onClick={() => void openSub(t.id)} className="cursor-pointer hover:bg-slate-50">
+                      <tr key={t.id} onClick={() => void openSub(t.id)} className="cursor-pointer hover:bg-surface-elevated">
                         <td className={MONEY_TD}>{dayLabel(t.form_date)}</td>
-                        <td className={`${MONEY_TD} font-semibold text-slate-900`}>{t.topic}</td>
-                        <td className={MONEY_TD}>{t.site}</td>
-                        <td className={MONEY_TD}>{t.presenter}</td>
-                        <td className={MONEY_TD}>{signed} of {t.attendees.length}</td>
-                        <td className={MONEY_TD}>{t.status === 'signed' ? `${t.signoff_name ?? ''} · ${dayLabel(t.signed_off_at)}` : <StatusPill status={t.status} />}</td>
-                        <td className={`${MONEY_TD} text-right`} onClick={e => e.stopPropagation()}>
-                          {t.status !== 'signed' && <button type="button" onClick={() => void openSub(t.id)} className="mr-1 rounded-md bg-[#1E3A5F] px-2 py-1 text-[11px] font-semibold text-white">Sign off</button>}
-                          <button type="button" disabled={busy === `pdf:${t.id}`} onClick={() => void pdf(t.id)} className="rounded-md border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700">PDF</button>
+                        <td className={MONEY_TD}><div className="font-semibold text-text-primary">{t.topic}</div><div className="text-[10.5px] text-text-secondary sm:hidden">{t.presenter} · {signed} of {t.attendees.length} signed</div></td>
+                        <td className={cn(MONEY_TD, 'hidden md:table-cell')}>{t.site}</td>
+                        <td className={cn(MONEY_TD, 'hidden sm:table-cell')}>{t.presenter}</td>
+                        <td className={cn(MONEY_TD, 'hidden sm:table-cell')}>{signed} of {t.attendees.length}</td>
+                        <td className={cn(MONEY_TD, 'hidden md:table-cell')}>{t.signoff_name || '—'}</td>
+                        <td className={MONEY_TD}><StatusPill status={t.status} /></td>
+                        <td className={cn(MONEY_TD, 'hidden text-right sm:table-cell')} onClick={e => e.stopPropagation()}>
+                          <span className="inline-flex gap-1">
+                            {t.status !== 'signed' && <button type="button" onClick={() => void openSub(t.id)} className="rounded-md bg-[#1E3A5F] px-2 py-0.5 text-[11px] font-semibold text-white">Sign off</button>}
+                            <button type="button" disabled={busy === `pdf:${t.id}`} onClick={() => void pdf(t.id)} className="rounded-md border border-divider px-2 py-0.5 text-[11px] font-semibold text-text-primary">PDF</button>
+                          </span>
                         </td>
                       </tr>
                     )
@@ -380,21 +442,25 @@ export default function HrFormsPage() {
               </table>
             )}
 
-            {tab === 'all' && (
-              <table className="mt-2 w-full min-w-[600px] border-collapse">
-                <thead className="sticky top-0 z-10 bg-slate-50">
-                  <tr className="border-b border-slate-200 text-left">
-                    <th className={MONEY_TH}>Date</th><th className={MONEY_TH}>Form</th><th className={MONEY_TH}>By</th><th className={MONEY_TH}>Detail</th><th className={MONEY_TH}>Status</th>
+            {view === 'all' && (
+              <table className="w-full">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-divider bg-surface-elevated">
+                    <th className={TH}>Date</th>
+                    <th className={TH}><PickFilter label="Form" options={optionsOf(subs.map(s => tplName(s.template_id)))} selected={f.form} onChange={v => patch({ form: v })} /></th>
+                    <th className={TH}><TextFilter label="By" value={f.by} onChange={v => patch({ by: v })} placeholder="Name…" /></th>
+                    <th className={cn(TH, 'hidden sm:table-cell')}>Detail</th>
+                    <th className={TH}><PickFilter label="Status" options={optionsOf(subs.map(s => s.status)).map(o => ({ id: o.id, label: STATUS_TEXT[o.id as FormStatus] ?? o.id }))} selected={f.aStatus} onChange={v => patch({ aStatus: v })} /></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {shownAll.length === 0 && <tr><td colSpan={5} className="py-8 text-center text-[12.5px] text-slate-500">No forms for these dates.</td></tr>}
-                  {shownAll.map(s => (
-                    <tr key={s.id} onClick={() => void openSub(s.id)} className="cursor-pointer hover:bg-slate-50">
-                      <td className={MONEY_TD}>{dayLabel(s.form_date ?? s.submitted_at)} {timeOf(s.submitted_at)}</td>
-                      <td className={`${MONEY_TD} font-semibold text-slate-900`}>{tplName(s.template_id)}</td>
-                      <td className={MONEY_TD}>{s.employee?.name ?? s.presenter ?? fullName(empById[s.submitted_by])}</td>
-                      <td className={cn(MONEY_TD, s.failed_items?.length && 'text-red-700')}>{s.topic ?? (s.failed_items?.length ? `No: ${s.failed_items.join(', ')}` : '')}</td>
+                <tbody className="divide-y divide-divider">
+                  {allFiltered.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-[12px] text-text-secondary">No forms match.</td></tr>}
+                  {slice(allFiltered).map(s => (
+                    <tr key={s.id} onClick={() => void openSub(s.id)} className="cursor-pointer hover:bg-surface-elevated">
+                      <td className={MONEY_TD}>{dayLabel(s.form_date ?? s.submitted_at)} <span className="text-text-secondary">{timeOf(s.submitted_at)}</span></td>
+                      <td className={cn(MONEY_TD, 'font-semibold text-text-primary')}>{tplName(s.template_id)}</td>
+                      <td className={MONEY_TD}>{byName(s)}</td>
+                      <td className={cn(MONEY_TD, 'hidden sm:table-cell', s.failed_items?.length && 'text-red-700')}>{s.topic ?? (s.failed_items?.length ? `No: ${s.failed_items.join(', ')}` : '')}</td>
                       <td className={MONEY_TD}><StatusPill status={s.status} /></td>
                     </tr>
                   ))}
@@ -404,106 +470,12 @@ export default function HrFormsPage() {
           </>
         )}
       </div>
+      {!loading && <ListFooter total={total} page={page} pageSize={pageSize} onPage={setPage} onPageSize={setPageSize} />}
 
       {open && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onClick={() => setOpen(null)}>
-          <div className="flex h-full w-full max-w-xl flex-col bg-slate-50 shadow-xl" onClick={e => e.stopPropagation()}>
-            <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
-              <h2 className="flex-1 truncate text-[15px] font-semibold text-slate-900">
-                {open.kind === 'register' ? `Toolbox talk · ${open.data.topic ?? ''}` : open.kind === 'daily_check' ? `${open.name} · ${open.data.employee?.name ?? ''}` : open.name}
-              </h2>
-              {open.kind !== 'form' && <button type="button" onClick={() => void pdf(open.id)} className="rounded-md border border-slate-300 px-2.5 py-1 text-[12px] font-semibold text-slate-700">PDF</button>}
-              <button type="button" onClick={() => setOpen(null)} className="material-icons text-[22px] text-slate-500" aria-label="Close">close</button>
-            </div>
-            <div className="flex-1 space-y-3 overflow-y-auto p-4">
-              {open.kind === 'daily_check' && (
-                <>
-                  <DailyCheckView rec={open} />
-                  {open.status === 'to_verify' && (
-                    <VerifyPanel rec={open} onSave={async (answers, comment, signature) => {
-                      const { error } = await createClient().rpc('hr_verify_daily_check' as never, { p_submission_id: open.id, p_answers: answers, p_comment: comment, p_signature: signature } as never)
-                      if (error) return formError(error)
-                      await openSub(open.id)
-                      void load()
-                      return null
-                    }} />
-                  )}
-                </>
-              )}
-              {open.kind === 'register' && <RegisterDetail rec={open} onSigned={async () => { await openSub(open.id); void load() }} />}
-              {open.kind === 'form' && (
-                <Card>
-                  <dl className="space-y-1 text-[12.5px]">
-                    {Object.entries(open.data as Record<string, unknown>).map(([k, v]) => (
-                      <div key={k} className="flex gap-3"><dt className="w-40 shrink-0 text-slate-500">{k}</dt><dd className="break-words text-slate-900">{typeof v === 'string' && v.startsWith('data:image') ? <img src={v} alt={k} className="h-14" /> : String(typeof v === 'object' ? JSON.stringify(v) : v ?? '')}</dd></div>
-                    ))}
-                  </dl>
-                </Card>
-              )}
-            </div>
-          </div>
-        </div>
+        <FormDrawer rec={open} onClose={() => setOpen(null)} pdfBusy={busy === `pdf:${open.id}`} onPdf={() => void pdf(open.id)}
+          onChanged={async () => { await openSub(open.id); void load() }} />
       )}
     </div>
-  )
-}
-
-function RegisterDetail({ rec, onSigned }: { rec: FormRecord; onSigned: () => Promise<void> }) {
-  const [name, setName] = useState(rec.config.signoff_name ?? '')
-  const [sig, setSig] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  const att = rec.data.attendees ?? []
-  return (
-    <>
-      <Card right={<StatusPill status={rec.status} />} title="Toolbox talk">
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-          <dt className="text-slate-500">Site</dt><dd>{rec.data.site}</dd>
-          <dt className="text-slate-500">Topic</dt><dd className="font-medium">{rec.data.topic}</dd>
-          <dt className="text-slate-500">Date</dt><dd>{dayLabel(rec.form_date)}</dd>
-          <dt className="text-slate-500">Presented by</dt><dd>{rec.data.presenter}</dd>
-        </dl>
-      </Card>
-      <Card title={`Attendees · ${att.filter(a => a.signature).length} of ${att.length} signed`}>
-        <table className="w-full text-[12px]">
-          <tbody className="divide-y divide-slate-100">
-            {att.map((a, i) => (
-              <tr key={a.key}>
-                <td className="w-6 py-1.5 text-slate-400">{i + 1}</td>
-                <td className="py-1.5 font-medium text-slate-900">{a.name}</td>
-                <td className="py-1.5 text-right">{a.signature ? <img src={a.signature} alt={`${a.name} signature`} className="ml-auto h-9 max-w-[140px] object-contain" /> : <span className="text-slate-400">not signed</span>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="mt-1.5 text-[11px] text-slate-500">ID and phone numbers are taken from employee records and shown on the PDF only.</p>
-      </Card>
-      {rec.status === 'signed' && rec.signoff ? (
-        <Card title={`Signed off by ${rec.signoff.title}`}>
-          <div className="flex items-end justify-between gap-3">
-            <p className="text-[12.5px]">{rec.signoff.name}<br /><span className="text-slate-500">{dayLabel(rec.signoff.at)} {timeOf(rec.signoff.at)}{rec.signoff.signed_by && rec.signoff.signed_by !== rec.signoff.name ? ` · by ${rec.signoff.signed_by}` : ''}</span></p>
-            <img src={rec.signoff.signature} alt="Sign-off signature" className="h-14 max-w-[50%] object-contain" />
-          </div>
-        </Card>
-      ) : (
-        <Card title={`Sign off as ${rec.config.signoff_title ?? 'Managing Director'}`}>
-          {rec.status === 'open' && <p className="mb-2 text-[11.5px] text-amber-700">The presenter has not sent this yet; people may still be signing.</p>}
-          <label className="block text-[12px] text-slate-500">Name
-            <input value={name} onChange={e => setName(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 text-[13px] text-slate-900" />
-          </label>
-          <div className="mt-2"><SignaturePad title="Signature" onChange={setSig} height={120} /></div>
-          <div className="mt-2 space-y-2">
-            <ErrorLine text={err} />
-            <PrimaryButton disabled={!sig || busy} onClick={async () => {
-              setBusy(true); setErr(null)
-              const { error } = await createClient().rpc('hr_register_signoff' as never, { p_submission_id: rec.id, p_signature: sig, p_name: name } as never)
-              setBusy(false)
-              if (error) { setErr(formError(error)); return }
-              await onSigned()
-            }}>{busy ? 'Saving…' : 'Sign off'}</PrimaryButton>
-          </div>
-        </Card>
-      )}
-    </>
   )
 }

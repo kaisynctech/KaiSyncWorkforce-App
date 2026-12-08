@@ -1,5 +1,7 @@
 'use client'
 
+import { EmployeeFormsTab } from '@/components/forms/EmployeeFormsTab'
+import { useDashboardCompany } from '@/components/DashboardCompanyContext'
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -65,7 +67,7 @@ type EmployeeDocument = {
   created_at: string | null
 }
 
-type Tab = 'overview' | 'edit' | 'attendance' | 'payments' | 'leave' | 'documents'
+type Tab = 'overview' | 'edit' | 'attendance' | 'payments' | 'leave' | 'documents' | 'forms'
 
 const EMPLOYEE_TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -74,6 +76,7 @@ const EMPLOYEE_TABS: { id: Tab; label: string }[] = [
   { id: 'payments', label: 'Payments' },
   { id: 'leave', label: 'Leave' },
   { id: 'documents', label: 'Documents' },
+  { id: 'forms', label: 'Forms' },
 ]
 
 function placeLabel(
@@ -186,6 +189,7 @@ export default function EmployeeDetailPage() {
   const [managerName, setManagerName] = useState<string | null>(null)
   const [templateName, setTemplateName] = useState<string | null>(null)
   const [myCompanyId, setMyCompanyId] = useState<string | null>(null)
+  const { company: dashCompany } = useDashboardCompany()
   const [myEmployeeId, setMyEmployeeId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('overview')
   const [loading, setLoading] = useState(true)
@@ -669,6 +673,9 @@ export default function EmployeeDetailPage() {
             employeeId={employee.id}
             leaveSettings={leaveSettings}
           />
+        )}
+        {tab === 'forms' && myCompanyId && (
+          <EmployeeFormsTab employeeId={employee.id} companyId={myCompanyId} companyName={dashCompany?.name ?? ''} />
         )}
         {tab === 'documents' && (
           <DocumentsTab

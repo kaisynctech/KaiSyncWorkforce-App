@@ -9,6 +9,8 @@ import { createClient } from '@/lib/supabase/client'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { useEmployeeModuleGate } from '@/lib/employee-module-gate'
 import { FormsToday } from '@/components/forms/FormsToday'
+import { StatusPill } from '@/components/forms/FormBits'
+import type { FormStatus } from '@/lib/digital-forms'
 
 interface FormTemplate {
   id: string
@@ -22,11 +24,15 @@ interface Submission {
   id: string
   template_id: string
   submitted_at: string
+  status?: FormStatus
+  failed_items?: string[]
+  data?: { topic?: string }
 }
 
 export default function FormsPage() {
   const allowed = useEmployeeModuleGate('paperless')
   const [templates, setTemplates] = useState<FormTemplate[]>([])
+  const [allNames, setAllNames] = useState<Record<string, string>>({})
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -68,9 +74,9 @@ export default function FormsPage() {
       // The PPE check and toolbox talk have their own screens (Today, above).
       const plain = ((tmplRes.data as FormTemplate[]) ?? []).filter(t => !t.kind || t.kind === 'form')
       setTemplates(plain)
-      const plainIds = new Set(plain.map(t => t.id))
+      setAllNames(Object.fromEntries(((tmplRes.data as FormTemplate[]) ?? []).map(t => [t.id, t.name])))
+      // My forms: everything I filled in, PPE checks included (talks I attended show under Today).
       const subs = ((subRes.data as Submission[]) ?? [])
-        .filter(s => plainIds.has(s.template_id))
         .slice()
         .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))
         .slice(0, 20)
@@ -81,7 +87,7 @@ export default function FormsPage() {
     setLoading(false)
   }
 
-  const templateMap = Object.fromEntries(templates.map(t => [t.id, t.name]))
+  const templateMap = allNames
 
   const [formFilter, setFormFilter] = useState('')
   const [subFilter, setSubFilter] = useState('')
@@ -197,7 +203,7 @@ export default function FormsPage() {
 
         {submissions.length > 0 && (
           <div>
-            <p className="section-label mb-3">Recent Submissions</p>
+            <p className="section-label mb-3">My forms</p>
             <div className="bg-surface border border-divider rounded-xl">
               {filteredSubmissions.length === 0 ? (
                 <p className="text-center text-[13px] text-text-secondary py-8">No submissions match the current filter.</p>
@@ -223,9 +229,8 @@ export default function FormsPage() {
                             </td>
                             <td className={`${MONEY_TD} text-text-secondary whitespace-nowrap`}>{fmtSubmitted(s.submitted_at)}</td>
                             <td className={MONEY_TD}>
-                              <span className="text-[11px] font-semibold px-2 py-[2px] rounded-full bg-success/10 text-success">
-                                Submitted
-                              </span>
+                              <StatusPill status={s.status ?? 'submitted'} />
+                              {!!s.failed_items?.length && <span className="ml-1.5 text-[11px] font-semibold text-red-700">No: {s.failed_items.join(', ')}</span>}
                             </td>
                           </tr>
                         ))}
@@ -239,9 +244,7 @@ export default function FormsPage() {
                           <DataCardTitle>{templateMap[s.template_id] ?? 'Form'}</DataCardTitle>
                           <p className="text-[11px] text-text-disabled mt-0.5">{fmtSubmitted(s.submitted_at)}</p>
                         </div>
-                        <span className="text-[11px] font-semibold px-2 py-[2px] rounded-full bg-success/10 text-success">
-                          Submitted
-                        </span>
+                        <StatusPill status={s.status ?? 'submitted'} />
                       </div>
                     </DataCard>
                   ))}

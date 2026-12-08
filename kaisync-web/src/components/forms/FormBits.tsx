@@ -34,8 +34,9 @@ export function AnswerButtons({ options, value, onChange, failOn, disabled }: {
 }
 
 export function StatusPill({ status, className }: { status: FormStatus | null | undefined; className?: string }) {
-  if (!status) return <span className={cn('inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600', className)}>Not done</span>
-  return <span className={cn('inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold', STATUS_TONE[status], className)}>{STATUS_TEXT[status]}</span>
+  const base = 'inline-flex whitespace-nowrap rounded px-1.5 py-[2px] text-[10px] font-bold uppercase tracking-wide'
+  if (!status) return <span className={cn(base, 'bg-slate-100 text-slate-600', className)}>Not done</span>
+  return <span className={cn(base, STATUS_TONE[status], className)}>{STATUS_TEXT[status]}</span>
 }
 
 /** A labelled value that KaiSync filled in (shown with a small "auto" tag). */
