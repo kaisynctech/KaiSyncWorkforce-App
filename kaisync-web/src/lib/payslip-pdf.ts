@@ -233,6 +233,8 @@ export type PayslipTemplatePdfInput = {
   bankAccount?: string | null
   paidTimeOff?: number | null
   sickTimeOff?: number | null
+  /** Paid by the employer on top of gross pay (not deducted from the employee). */
+  employerCosts?: { uif: number; sdl: number } | null
 }
 
 function overtimeLabel(factor: number | null | undefined): string {
@@ -435,6 +437,22 @@ export function buildPayslipTemplatePdf(input: PayslipTemplatePdfInput): { doc: 
   doc.text('Net pay', left, y)
   doc.text(money(net), right, y, { align: 'right' })
   y += 10
+  const ec = input.employerCosts
+  if (ec && (ec.uif > 0 || ec.sdl > 0)) {
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(9)
+    doc.text('Paid by the employer (not deducted from your pay)', left, y)
+    y += 5
+    doc.setFont('helvetica', 'normal')
+    const rows: [string, number][] = [['UIF (employer 1%)', ec.uif], ['SDL (1%)', ec.sdl], ['Total cost to company', gross + ec.uif + ec.sdl]]
+    for (const [label, amount] of rows) {
+      if (label.startsWith('SDL') && !(amount > 0)) continue
+      doc.text(label, left + 2, y)
+      doc.text(money(amount), right, y, { align: 'right' })
+      y += 5
+    }
+    y += 4
+  }
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(8)
   doc.setTextColor(100, 116, 139)

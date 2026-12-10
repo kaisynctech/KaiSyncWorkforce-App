@@ -27,7 +27,7 @@ import { companyLetterhead } from '@/lib/letterhead'
 import { StepUpDialog } from '@/components/step-up-dialog'
 import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
-import { calculateMonthlyPaye, type PayeAllowances } from '@/lib/payroll/sars-paye'
+import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
 import { computeLeaveSummary, type LeaveSummary } from '@/lib/leave-policy'
 import { loadPayrollSettings } from '@/lib/payroll-settings'
 import { SHIFT_TEMPLATE_NAMED_SELECT } from '@/lib/shift-template-schedule'
@@ -360,6 +360,8 @@ export default function PayslipDetailPage() {
   const [dateOfBirth, setDateOfBirth] = useState<string | null>(null)
   /** Pension and medical aid lower PAYE (2026/27). Without them the page used to put back the higher PAYE. */
   const [payeAllowances, setPayeAllowances] = useState<PayeAllowances>({})
+  /** SARS figures by tax year (payroll_tax_years); the built-in copy until loaded. */
+  const [taxYears, setTaxYears] = useState<TaxYearTable[] | null>(null)
   const [companyTimezone, setCompanyTimezone] = useState('Africa/Johannesburg')
   const [unpaidAbsenceDates, setUnpaidAbsenceDates] = useState<string[]>([])
   const [overtimeLateOffsetDates, setOvertimeLateOffsetDates] = useState<string[]>([])
@@ -742,6 +744,9 @@ export default function PayslipDetailPage() {
       setEmployeeIdNumber(row.id_number ?? '')
       setIncomeTaxNumber((row as PersonPay & { tax_number?: string | null }).tax_number ?? '')
       setDateOfBirth((row as { date_of_birth?: string | null }).date_of_birth ?? null)
+      void supabase.from('payroll_tax_years').select('*').then(({ data: ty }) => {
+        setTaxYears(((ty ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null))
+      })
       const deductionsRow = row as EmployeeDeductionFields & { medical_aid_dependants?: number | null }
       setPayeAllowances({
         retirementFundMonthly: Number(deductionsRow.pension_deduction) || 0,
@@ -1160,18 +1165,25 @@ export default function PayslipDetailPage() {
       changed = true
     }
     const gross = moneyValue(next.regular) + moneyValue(next.overtime) + moneyValue(next.bonus) + moneyValue(next.incentive) + moneyValue(next.refund) + sumExtra(extraRef.current.earnings)
-    const paye = calculateMonthlyPaye(gross, dateOfBirth, null, payeAllowances)
+    // SARS figures for this payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026).
+    const table = taxTableFor(payment.period_end, taxYears)
+    const bonus = Math.min(moneyValue(next.bonus), gross)
+    const paye = calculateMonthlyPaye(gross - bonus, dateOfBirth, null, payeAllowances, { table, bonus })
     const currentPaye = moneyValue(next.paye)
     const flatEighteen = Math.round(gross * 0.18 * 100) / 100
     const previousGross = gross - moneyValue(next.overtime) + moneyValue(lines.overtime)
-    const previousSars = calculateMonthlyPaye(previousGross, dateOfBirth, null, payeAllowances)
+    const previousBonus = Math.min(moneyValue(lines.bonus), previousGross)
+    const previousSars = calculateMonthlyPaye(previousGross - previousBonus, dateOfBirth, null, payeAllowances, { table, bonus: previousBonus })
+    // Before 10 Dec 2026 the bonus was taxed as monthly pay: that figure is automatic too.
+    const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, payeAllowances, { table })
     // The plain tables without pension/medical aid is what this page filled in before W5, so it is
     // an automatic figure, not one a person typed.
-    const plainTables = calculateMonthlyPaye(gross, dateOfBirth)
+    const plainTables = calculateMonthlyPaye(gross, dateOfBirth, null, undefined, { table })
     const automatic = saved == null
       || Math.abs(currentPaye - flatEighteen) < 0.05
       || Math.abs(currentPaye - previousSars) < 0.05
       || Math.abs(currentPaye - plainTables) < 0.05
+      || Math.abs(currentPaye - bonusAsMonthly) < 0.05
     if (automatic && Math.abs(paye - currentPaye) >= 0.01) {
       next = { ...next, paye: moneyText(paye) }
       changed = true
@@ -1181,7 +1193,7 @@ export default function PayslipDetailPage() {
     if (!changed && !offsetPersisted) return
     setLines(next)
     void saveLines(next, { unpaidAbsenceDates: dates, overtimeLateOffsetDates, waive: dates.length === 0 })
-  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties])
+  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties])
 
   async function downloadPdf() {
     if (!payment) return
@@ -1232,6 +1244,7 @@ export default function PayslipDetailPage() {
       bankAccount,
       paidTimeOff: paid,
       sickTimeOff: sick,
+      employerCosts: { uif: employerUifNow, sdl: employerSdlNow },
     })
   }
 
@@ -1343,6 +1356,11 @@ export default function PayslipDetailPage() {
   const grossNow = moneyValue(lines.regular) + moneyValue(lines.overtime) + moneyValue(lines.bonus) + moneyValue(lines.incentive) + moneyValue(lines.refund) + extraEarnNow
   const deductedNow = moneyValue(lines.uif) + moneyValue(lines.paye) + moneyValue(lines.loanDeduction) + moneyValue(lines.unpaidLeave) + extraDeductNow
   const netNow = Math.max(0, Math.round((grossNow - deductedNow) * 100) / 100)
+  // Employer costs: employer UIF matches the employee UIF; SDL is worked out by the database on save.
+  const employerRow = payment as (typeof payment & { sdl_amount?: number | null; eti_amount?: number | null; eti_note?: string | null; below_min_wage?: boolean | null }) | null
+  const employerUifNow = moneyValue(lines.uif)
+  const employerSdlNow = Number(employerRow?.sdl_amount ?? 0)
+  const costToCompanyNow = Math.round((grossNow + employerUifNow + employerSdlNow) * 100) / 100
   const paidNow = paidLeaveText.trim() === '' ? null : moneyValue(paidLeaveText)
   const sickNow = sickLeaveText.trim() === '' ? null : moneyValue(sickLeaveText)
   const totalTimeOff = paidNow != null && sickNow != null ? Math.round((paidNow + sickNow) * 100) / 100 : null
@@ -2039,6 +2057,17 @@ export default function PayslipDetailPage() {
             <p className="text-[12px] text-text-secondary">Net pay</p>
             <p className="text-[22px] font-semibold text-text-primary mt-1">{fmtR(netNow)}</p>
             <p className="text-[12px] text-text-secondary mt-1">This is the amount they will receive.</p>
+            {(employerUifNow > 0 || employerSdlNow > 0) && (
+              <div className="mt-5 mx-auto max-w-sm text-left border border-divider rounded-md">
+                <p className="px-3 py-1.5 text-[11px] font-semibold text-text-secondary tracking-wider uppercase border-b border-divider">Paid by the employer</p>
+                <div className="px-3 py-1 text-[13px] flex justify-between"><span>UIF (employer 1%)</span><span>{fmtR(employerUifNow)}</span></div>
+                {employerSdlNow > 0 && <div className="px-3 py-1 text-[13px] flex justify-between"><span>SDL (1%)</span><span>{fmtR(employerSdlNow)}</span></div>}
+                <div className="px-3 py-1.5 text-[13px] font-semibold flex justify-between border-t border-divider"><span>Total cost to company</span><span>{fmtR(costToCompanyNow)}</span></div>
+              </div>
+            )}
+            {employerRow?.below_min_wage && (
+              <p className="mt-3 text-[12px] text-red-600">Pay is below the national minimum wage for the hours on this payslip.</p>
+            )}
             <p className="text-[11px] text-text-disabled mt-5">Powered by KaiSync Workforce</p>
           </div>
         </div>

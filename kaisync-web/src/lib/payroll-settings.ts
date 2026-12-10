@@ -41,6 +41,12 @@ export const PAYROLL_SETTINGS_DEFAULTS: Omit<PayrollSettings, 'id' | 'company_id
   auto_release_payslips_on_release_day: false,
   public_holidays_text: '',
   company_timezone: DEFAULT_COMPANY_TIMEZONE,
+  paye_reference: '',
+  uif_reference: '',
+  sdl_reference: '',
+  sdl_registered: false,
+  eti_registered: false,
+  eti_sez: false,
 }
 
 type Prefs = Record<string, unknown>
@@ -116,6 +122,12 @@ export function prefsToPayrollSettings(
     public_holidays_text: asString(p.public_holidays_text, d.public_holidays_text),
     // Prefer explicit column override; prefs may carry a copy for Deno sync convenience.
     company_timezone: asString(p.company_timezone, d.company_timezone) || DEFAULT_COMPANY_TIMEZONE,
+    paye_reference: asString(p.paye_reference, d.paye_reference),
+    uif_reference: asString(p.uif_reference, d.uif_reference),
+    sdl_reference: asString(p.sdl_reference, d.sdl_reference),
+    sdl_registered: asBool(p.sdl_registered, d.sdl_registered),
+    eti_registered: asBool(p.eti_registered, d.eti_registered),
+    eti_sez: asBool(p.eti_sez, d.eti_sez),
   }
 }
 

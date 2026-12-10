@@ -20,6 +20,7 @@ import {
   type PunchLike,
 } from './calculator.ts'
 import type { YtdTotals } from './irp5.ts'
+import type { TaxYearTable } from './sars-paye.ts'
 import type { SalaryHistoryEntry } from './salary-resolver.ts'
 import { buildTemplateAwareSessions } from './sessions-from-punches.ts'
 import type { ShiftTemplateLike } from './punch-session.ts'
@@ -159,6 +160,8 @@ export function calculatePayslip(input: {
   shiftTemplate?: ShiftTemplateLike | null
   salaryHistory?: SalaryHistoryEntry[] | null
   ytdPrior?: { gross_pay: number; paye: number; uif: number; net_pay: number }
+  /** SARS figures by tax year (payroll_tax_years); built-in copy when missing. */
+  taxYears?: TaxYearTable[] | null
 }): EnginePayslip | null {
   const emp = input.employee
   const settings = input.settings
@@ -166,7 +169,7 @@ export function calculatePayslip(input: {
   const dailyHours = emp.daily_hours && emp.daily_hours > 0 ? emp.daily_hours : 8
 
   const snapshot = buildEmployeeSnapshot(emp, dailyHours)
-  const policy = buildPolicyFromSettings(settings)
+  const policy = { ...buildPolicyFromSettings(settings), taxYears: input.taxYears ?? null }
   const sessions = buildTemplateAwareSessions(
     input.punches,
     emp.id,

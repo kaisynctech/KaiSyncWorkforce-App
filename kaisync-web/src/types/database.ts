@@ -1182,6 +1182,13 @@ export interface PayrollSettings {
   public_holidays_text: string
   /** IANA TZ from company_settings.timezone (not stored in payroll_preferences). */
   company_timezone: string
+  /** SARS registration numbers and employer contributions (10 Dec 2026). */
+  paye_reference: string
+  uif_reference: string
+  sdl_reference: string
+  sdl_registered: boolean
+  eti_registered: boolean
+  eti_sez: boolean
 }
 
 export interface JobContractorDocument {

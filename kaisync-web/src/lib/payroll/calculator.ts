@@ -23,7 +23,7 @@ import {
 } from './period'
 import { countDaysInPeriod, isUnpaidLeave } from './leave-days'
 import { resolveAsOf, type SalaryHistoryEntry } from './salary-resolver'
-import { calculateMonthlyPaye } from './sars-paye'
+import { calculateMonthlyPaye, taxTableFor, type TaxYearTable } from './sars-paye'
 import { mergeYtd, type YtdTotals } from './irp5'
 
 export type PayBasis = 'monthly_salary' | 'hourly' | 'daily'
@@ -60,6 +60,8 @@ export type Policy = {
   payHourlyOnPublicHolidays: boolean
   payFullSalaryForMidMonthJoiners: boolean
   publicHolidays: ISODate[]
+  /** SARS figures by tax year (payroll_tax_years). When missing, the built-in copy is used. */
+  taxYears?: TaxYearTable[] | null
 }
 
 export type EmployeeSnapshot = {
@@ -455,7 +457,9 @@ function addStatutoryDeductions(
   emp: EmployeeSnapshot,
   grossPay: number,
   periodFactor: number,
-  overrides: PayslipOverridesInput
+  overrides: PayslipOverridesInput,
+  periodEnd: ISODate,
+  bonusAmount: number
 ): void {
   if (!emp.uifExempt && grossPay > 0 && policy.statutory.uifEnabled) {
     let uif: number | null = null
@@ -480,12 +484,14 @@ function addStatutoryDeductions(
       if (emp.payeFixedAmount > 0) {
         paye = emp.payeFixedAmount
       } else {
-        // Pension reduces taxable income; medical aid earns the monthly credit (2026/27). Nyarie, 23 Oct 2026.
-        paye = calculateMonthlyPaye(grossPay, emp.dateOfBirth, emp.taxDirectiveRatePercent, {
+        // Pension reduces taxable income; medical aid earns the monthly credit. Nyarie, 23 Oct 2026.
+        // SARS figures for the payslip's tax year; a bonus is taxed as an annual payment (10 Dec 2026).
+        const bonus = Math.min(Math.max(0, bonusAmount), grossPay)
+        paye = calculateMonthlyPaye(grossPay - bonus, emp.dateOfBirth, emp.taxDirectiveRatePercent, {
           retirementFundMonthly: emp.pensionDeduction,
           medicalAidMonthly: emp.medicalAidDeduction,
           medicalAidDependants: emp.medicalAidDependants,
-        })
+        }, { table: taxTableFor(periodEnd, policy.taxYears), bonus })
       }
     }
     if (paye != null && paye > 0) deductions.push({ label: 'PAYE', amount: paye })
@@ -660,7 +666,7 @@ export function calculate(input: CalculationInput): CalculationResult | null {
         ? monthlySalaryFactor(input.periodStart, input.periodEnd, emp.employmentDate, emp.terminationDate)
         : periodDays / daysInMonth(year, month)
     // UIF and PAYE are worked out on pay after unpaid leave.
-    addStatutoryDeductions(deductions, policy, emp, Math.max(0, grossPay - unpaidLeaveDeduction), statutoryFactor, overrides)
+    addStatutoryDeductions(deductions, policy, emp, Math.max(0, grossPay - unpaidLeaveDeduction), statutoryFactor, overrides, input.periodEnd, bonusAmount)
   }
 
   // Money is stored and shown in cents. Lines are rounded first so totals add up exactly.

@@ -84,6 +84,11 @@ export default function EditEmployeePage({
   const [dailyRateInput, setDailyRateInput] = useState('')
   const [payeRate, setPayeRate] = useState('')
   const [exemptUif, setExemptUif] = useState(false)
+  // ETI (Employment Tax Incentive): HR marks the two cases KaiSync can't see from the record.
+  const [etiConnected, setEtiConnected] = useState(false)
+  const [etiDomestic, setEtiDomestic] = useState(false)
+  const [etiInitial, setEtiInitial] = useState('false|false')
+  const [etiStatus, setEtiStatus] = useState<string | null>(null)
   const [payFullMonthlySalary, setPayFullMonthlySalary] = useState(false)
   const [medicalAid, setMedicalAid] = useState('')
   const [medicalDependants, setMedicalDependants] = useState('')
@@ -181,6 +186,16 @@ export default function EditEmployeePage({
     setDailyRateInput(Number(emp.daily_rate) > 0 ? Number(emp.daily_rate).toFixed(2) : '')
     setPayeRate((raw.paye_rate_percent ?? emp.paye_rate)?.toString() ?? '')
     setExemptUif(raw.uif_exempt ?? emp.exempt_from_uif ?? false)
+    {
+      const eti = emp as Employee & { eti_connected_person?: boolean | null; eti_domestic_worker?: boolean | null }
+      setEtiConnected(Boolean(eti.eti_connected_person))
+      setEtiDomestic(Boolean(eti.eti_domestic_worker))
+      setEtiInitial(`${Boolean(eti.eti_connected_person)}|${Boolean(eti.eti_domestic_worker)}`)
+      const { data: last } = await supabase.from('payment_approvals').select('eti_note, eti_amount, period_end')
+        .eq('employee_id', id).order('period_end', { ascending: false }).limit(1).maybeSingle()
+      const l = last as { eti_note: string | null; eti_amount: number | null; period_end: string } | null
+      setEtiStatus(l?.eti_note ? `${l.eti_note}${Number(l.eti_amount) > 0 ? ` · R${Number(l.eti_amount).toFixed(2)}` : ''} (payslip to ${l.period_end})` : null)
+    }
     setPayFullMonthlySalary(Boolean(raw.pay_full_monthly_salary))
     setMedicalAid(emp.medical_aid_deduction?.toString() ?? '')
     setMedicalDependants(emp.medical_aid_dependants ? String(emp.medical_aid_dependants) : '')
@@ -278,6 +293,10 @@ export default function EditEmployeePage({
       setSaving(false)
       setError(updated.message)
       return
+    }
+    if (`${etiConnected}|${etiDomestic}` !== etiInitial) {
+      const { error: etiError } = await supabase.rpc('hr_set_employee_eti' as never, { p_employee_id: id, p_connected: etiConnected, p_domestic: etiDomestic } as never)
+      if (etiError) { setSaving(false); setError(`Profile saved. ETI settings were not saved: ${etiError.message}`); return }
     }
     void refreshCurrentPendingPayslip(supabase, companyId, id)
 
@@ -604,6 +623,18 @@ export default function EditEmployeePage({
           <div className="flex items-center justify-between py-1">
             <p className="text-[14px] font-medium text-text-primary">Exempt from UIF</p>
             <Toggle checked={exemptUif} onChange={setExemptUif} label="Exempt from UIF" />
+          </div>
+          <p className="text-[11px] font-semibold text-text-secondary tracking-wider uppercase pt-1">ETI (Employment Tax Incentive)</p>
+          <p className="text-[12px] text-text-secondary -mt-1">
+            Worked out from the ID number, date of birth, start date, pay and hours.{etiStatus ? ` Last payslip: ${etiStatus}.` : ''}
+          </p>
+          <div className="flex items-center justify-between py-1">
+            <p className="text-[14px] font-medium text-text-primary">Connected person to the owner (no ETI)</p>
+            <Toggle checked={etiConnected} onChange={setEtiConnected} label="Connected person to the owner" />
+          </div>
+          <div className="flex items-center justify-between py-1">
+            <p className="text-[14px] font-medium text-text-primary">Domestic worker (no ETI)</p>
+            <Toggle checked={etiDomestic} onChange={setEtiDomestic} label="Domestic worker" />
           </div>
           <p className="text-[11px] font-semibold text-text-secondary tracking-wider uppercase pt-1">Monthly deductions (R)</p>
           <div className="grid grid-cols-2 gap-3">

@@ -11,6 +11,7 @@ import {
   savePayrollSettings,
 } from '@/lib/payroll-settings'
 import type { PayrollSettings } from '@/types/database'
+import { taxTableFor, taxYearFromRow, type TaxYearTable } from '@/lib/payroll/sars-paye'
 
 function Sw({ checked, onChange, id }: { checked: boolean; onChange: (v: boolean) => void; id?: string }) {
   return (
@@ -69,6 +70,8 @@ export default function PayrollSettingsPage() {
   const [errorMessage, setErrorMessage] = useState('')
   const [savedMsg, setSavedMsg] = useState('')
   const [companyId, setCompanyId] = useState<string | null>(null)
+  /** This tax year's SARS row (payroll_tax_years), shown read-only. */
+  const [sars, setSars] = useState<{ table: TaxYearTable; row: Record<string, unknown> } | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -78,7 +81,14 @@ export default function PayrollSettingsPage() {
     if (!member) { setError('not_linked'); setLoading(false); return }
     setCompanyId(member.companyId)
 
-    const result = await loadPayrollSettings(supabase, member.companyId)
+    const [result, ty] = await Promise.all([
+      loadPayrollSettings(supabase, member.companyId),
+      supabase.from('payroll_tax_years').select('*'),
+    ])
+    const rows = (ty.data ?? []) as Record<string, unknown>[]
+    const tables = rows.map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
+    const table = taxTableFor(null, tables)
+    setSars({ table, row: rows.find(x => Number(x.tax_year) === table.taxYear) ?? {} })
     if (!result.ok) {
       setErrorMessage(result.message)
       setSettings({ ...PAYROLL_SETTINGS_DEFAULTS, company_id: member.companyId })
@@ -101,7 +111,11 @@ export default function PayrollSettingsPage() {
     const supabase = createClient()
     const result = await savePayrollSettings(supabase, companyId, settings)
     if (!result.ok) setErrorMessage(result.message)
-    else setSavedMsg('Payroll settings saved.')
+    else {
+      // Payslips still waiting for approval pick up the SDL / ETI switches straight away.
+      await supabase.rpc('hr_refresh_employer_costs' as never, { p_company_id: companyId } as never)
+      setSavedMsg('Payroll settings saved.')
+    }
     setIsBusy(false)
   }
 
@@ -242,9 +256,52 @@ export default function PayrollSettingsPage() {
             <Sw id="ps-12" checked={s.paye_enabled} onChange={v => set('paye_enabled', v)} />
           </Row>
           <p className="text-[12px] text-text-secondary px-1 py-2">
-            PAYE always uses the SARS 2026/27 tax tables. Under 65, PAYE is R0 when a full year of this pay is R99,000 or less. A fixed PAYE amount or a tax directive on the person still overrides the tables. UIF is separate.
+            PAYE uses the SARS tables for each payslip&apos;s tax year (below). A fixed PAYE amount or a tax directive on the person still overrides the tables. A bonus is taxed as a once-off payment.
           </p>
         </div>
+
+        <div className="card p-4">
+          <p className="section-label mb-3">SARS REGISTRATION</p>
+          <Row label="PAYE reference number" id="ps-paye-ref">
+            <input id="ps-paye-ref" type="text" value={s.paye_reference} onChange={e => set('paye_reference', e.target.value)} placeholder="7…" className="dark-entry text-sm" style={{ width: 160 }} />
+          </Row>
+          <Row label="UIF reference number" id="ps-uif-ref">
+            <input id="ps-uif-ref" type="text" value={s.uif_reference} onChange={e => set('uif_reference', e.target.value)} placeholder="U…" className="dark-entry text-sm" style={{ width: 160 }} />
+          </Row>
+          <Row label="SDL reference number" id="ps-sdl-ref">
+            <input id="ps-sdl-ref" type="text" value={s.sdl_reference} onChange={e => set('sdl_reference', e.target.value)} placeholder="L…" className="dark-entry text-sm" style={{ width: 160 }} />
+          </Row>
+          <Row label="Registered for SDL (1% of pay, paid by the company)" id="ps-sdl">
+            <Sw id="ps-sdl" checked={s.sdl_registered} onChange={v => set('sdl_registered', v)} />
+          </Row>
+          <Row label="Claim ETI (Employment Tax Incentive)" id="ps-eti">
+            <Sw id="ps-eti" checked={s.eti_registered} onChange={v => set('eti_registered', v)} />
+          </Row>
+          <Row label="Business in a Special Economic Zone (no ETI age limit)" id="ps-sez">
+            <Sw id="ps-sez" checked={s.eti_sez} onChange={v => set('eti_sez', v)} />
+          </Row>
+          <p className="text-[12px] text-text-secondary px-1 py-2">
+            SDL applies when the company&apos;s pay is over R500 000 a year. Employer UIF (1%) is always added. ETI is worked out per person from their ID number, date of birth, start date, pay and hours; switch off people who are connected to the owner or are domestic workers on their profile.
+          </p>
+        </div>
+
+        {sars && (
+          <div className="card p-4">
+            <p className="section-label mb-3">SARS FIGURES IN USE · TAX YEAR {sars.table.taxYear}</p>
+            {(() => { const R = (n: unknown) => `R${Number(n ?? 0).toLocaleString('en-ZA', { maximumFractionDigits: 2 })}`; const r = sars.row; return (
+              <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 text-[12.5px]">
+                <dt className="text-text-secondary">Tax year</dt><dd className="text-right font-medium">{sars.table.startsOn} to {sars.table.endsOn}</dd>
+                <dt className="text-text-secondary">Brackets</dt><dd className="text-right font-medium">{sars.table.brackets.map(b => `${Math.round(b.rate * 100)}%`).join(' · ')}</dd>
+                <dt className="text-text-secondary">Rebates (under 65 / 65+ / 75+)</dt><dd className="text-right font-medium">{R(sars.table.rebatePrimary)} / {R(sars.table.rebateSecondary)} / {R(sars.table.rebateTertiary)}</dd>
+                <dt className="text-text-secondary">Medical credit a month</dt><dd className="text-right font-medium">{R(sars.table.medicalCreditMain)} + {R(sars.table.medicalCreditOtherDependant)} per extra dependant</dd>
+                <dt className="text-text-secondary">UIF</dt><dd className="text-right font-medium">{Number(r.uif_rate ?? 0.01) * 100}% + {Number(r.uif_rate ?? 0.01) * 100}% employer</dd>
+                <dt className="text-text-secondary">SDL</dt><dd className="text-right font-medium">{Number(r.sdl_rate ?? 0.01) * 100}% (over {R(r.sdl_threshold_annual ?? 500000)} a year)</dd>
+                <dt className="text-text-secondary">Minimum wage (for ETI)</dt><dd className="text-right font-medium">{R(r.nmw_hourly)} an hour</dd>
+              </dl>
+            ) })()}
+            <p className="mt-2 text-[11.5px] text-text-secondary">Kept up to date by KaiSync. A new tax year is added after each February Budget; payslips from 1 March use it automatically.</p>
+          </div>
+        )}
 
         <div className="card p-4">
           <p className="section-label mb-3">PAYSLIPS &amp; RELEASE</p>

@@ -28,7 +28,7 @@ import {
 import { prefsToSettings, withCompanyTimezone, type PayrollSettings } from '../_shared/payroll/prefs.ts'
 import type { AbsenceSnapshot } from '../_shared/payroll/calculator.ts'
 import { calendarMonthBounds } from '../_shared/payroll/period.ts'
-import { calculateMonthlyPaye } from '../_shared/payroll/sars-paye.ts'
+import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } from '../_shared/payroll/sars-paye.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -198,22 +198,29 @@ function payeFromCurrentTables(
   typed: ReturnType<typeof totalsFromLines>,
   engineOvertime: number,
   dateOfBirth: string | null,
-  emp?: EmployeeDeductionFields & { medical_aid_dependants?: number | null } | null
+  emp?: EmployeeDeductionFields & { medical_aid_dependants?: number | null } | null,
+  table?: TaxYearTable
 ) {
   const overtime = typed.overtime > 0 ? typed.overtime : Math.round(Math.max(0, engineOvertime) * 100) / 100
   const extraEarnings = typed.saved.extraEarnings ?? []
   const extraDeductions = typed.saved.extraDeductions ?? []
   const gross = Math.round((typed.regular + overtime + typed.bonus + typed.saved.incentive + typed.saved.refund + sumExtra(extraEarnings)) * 100) / 100
   const flatOnSavedGross = Math.round(typed.gross * 18) / 100
-  const sarsPaye = calculateMonthlyPaye(gross, dateOfBirth, null, {
+  const allowances = {
     retirementFundMonthly: emp?.pension_deduction ?? 0,
     medicalAidMonthly: emp?.medical_aid_deduction ?? 0,
     medicalAidDependants: emp?.medical_aid_dependants ?? 0,
-  })
-  // Automatic PAYE figures (old flat 18%, or the plain tables without pension/medical aid that the
-  // payslip page filled in before W5) are replaced; a PAYE a person typed is kept.
-  const plainTables = calculateMonthlyPaye(gross, dateOfBirth)
+  }
+  // SARS figures for the payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026).
+  const bonus = Math.min(typed.bonus, gross)
+  const sarsPaye = calculateMonthlyPaye(gross - bonus, dateOfBirth, null, allowances, { table, bonus })
+  // Automatic PAYE figures (old flat 18%, the plain tables without pension/medical aid that the
+  // payslip page filled in before W5, or the bonus taxed as monthly pay before 10 Dec 2026) are
+  // replaced; a PAYE a person typed is kept.
+  const plainTables = calculateMonthlyPaye(gross, dateOfBirth, null, undefined, { table })
+  const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, allowances, { table })
   const automatic = Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
+    || Math.abs(typed.paye - bonusAsMonthly) < 0.05
   const paye = automatic ? sarsPaye : typed.paye
   const deductions = Math.round((typed.uif + paye + typed.loanDeduction + typed.unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100
@@ -577,6 +584,10 @@ async function handleGenerate(
   type YtdRow = { employee_id: string; gross_pay: number | null; net_pay: number | null; deductions_breakdown: unknown }
   type AbsenceRow = { employee_id: string; date: string }
 
+  // SARS figures by tax year (payroll_tax_years). If the table can't be read the built-in copy is used.
+  const { data: taxRows } = await admin.from('payroll_tax_years').select('*')
+  const taxYears = ((taxRows ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
+
   const year = periodStart.slice(0, 4)
   const priorFrom = `${Number(year) - 2}${periodStart.slice(4)}`
   let existing: ExistingPay[], punchRows: PunchLike[], leaveRows: LeaveRow[], salaryRows: SalaryRow[]
@@ -702,6 +713,7 @@ async function handleGenerate(
       shiftTemplate,
       salaryHistory,
       ytdPrior,
+      taxYears,
     })
     if (!slip) { skipped++; continue }
 
@@ -733,7 +745,7 @@ async function handleGenerate(
     if (existingPay) {
       const priorAudit = Array.isArray(existingPay.audit_log) ? existingPay.audit_log : []
       const typed = existingPay.payslip_lines && typeof existingPay.payslip_lines === 'object'
-        ? payeFromCurrentTables(totalsFromLines(existingPay.payslip_lines, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw)
+        ? payeFromCurrentTables(totalsFromLines(existingPay.payslip_lines, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears))
         : null
       const patch = {
         ...figures,
