@@ -217,7 +217,7 @@ type PayrollGenerateFunctionBody = {
  * W5: payroll-generate-v2 works in chunks (with the payslip deduction fixes). The live site keeps
  * using payroll-generate until this code goes live, so the two never mix.
  */
-const PAYROLL_FUNCTION = 'payroll-generate-v2'
+const PAYROLL_FUNCTION = 'payroll-generate-v3'
 
 async function callPayrollGenerateFunction(
   supabase: SupabaseClient,

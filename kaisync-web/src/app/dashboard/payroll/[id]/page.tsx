@@ -1357,7 +1357,7 @@ export default function PayslipDetailPage() {
   const deductedNow = moneyValue(lines.uif) + moneyValue(lines.paye) + moneyValue(lines.loanDeduction) + moneyValue(lines.unpaidLeave) + extraDeductNow
   const netNow = Math.max(0, Math.round((grossNow - deductedNow) * 100) / 100)
   // Employer costs: employer UIF matches the employee UIF; SDL is worked out by the database on save.
-  const employerRow = payment as (typeof payment & { sdl_amount?: number | null; eti_amount?: number | null; eti_note?: string | null; below_min_wage?: boolean | null }) | null
+  const employerRow = payment as (typeof payment & { sdl_amount?: number | null; eti_amount?: number | null; eti_note?: string | null }) | null
   const employerUifNow = moneyValue(lines.uif)
   const employerSdlNow = Number(employerRow?.sdl_amount ?? 0)
   const costToCompanyNow = Math.round((grossNow + employerUifNow + employerSdlNow) * 100) / 100
@@ -2064,9 +2064,6 @@ export default function PayslipDetailPage() {
                 {employerSdlNow > 0 && <div className="px-3 py-1 text-[13px] flex justify-between"><span>SDL (1%)</span><span>{fmtR(employerSdlNow)}</span></div>}
                 <div className="px-3 py-1.5 text-[13px] font-semibold flex justify-between border-t border-divider"><span>Total cost to company</span><span>{fmtR(costToCompanyNow)}</span></div>
               </div>
-            )}
-            {employerRow?.below_min_wage && (
-              <p className="mt-3 text-[12px] text-red-600">Pay is below the national minimum wage for the hours on this payslip.</p>
             )}
             <p className="text-[11px] text-text-disabled mt-5">Powered by KaiSync Workforce</p>
           </div>

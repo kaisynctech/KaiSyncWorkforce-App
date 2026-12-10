@@ -556,15 +556,14 @@ export default function PayrollPage() {
   const uncoveredKey = uncovered.map(person => person.id).sort().join(',')
 
   // SARS totals for the payslips in this period (feeds the EMP201). Rejected payslips are left out.
-  type SarsRow = { paye_amount?: number | null; uif_employee?: number | null; uif_employer?: number | null; sdl_amount?: number | null; eti_amount?: number | null; below_min_wage?: boolean | null }
+  type SarsRow = { paye_amount?: number | null; uif_employee?: number | null; uif_employer?: number | null; sdl_amount?: number | null; eti_amount?: number | null }
   const sarsRows = payments.filter(p => p.status !== 'rejected') as (PayrollRecord & SarsRow)[]
   const sumOf = (k: keyof SarsRow) => Math.round(sarsRows.reduce((t, p) => t + Number(p[k] ?? 0), 0) * 100) / 100
-  const belowMin = sarsRows.filter(p => p.below_min_wage)
   const sars = {
     paye: sumOf('paye_amount'),
     uif: Math.round((sumOf('uif_employee') + sumOf('uif_employer')) * 100) / 100,
     sdl: sumOf('sdl_amount'),
-    eti: belowMin.length > 0 ? 0 : sumOf('eti_amount'),
+    eti: sumOf('eti_amount'),
   }
   const sarsDue = Math.max(0, Math.round((sars.paye + sars.uif + sars.sdl - sars.eti) * 100) / 100)
   const randFmt = (n: number) => `R ${n.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -855,12 +854,6 @@ export default function PayrollPage() {
           <span>Less ETI <b className="text-text-primary">{randFmt(sars.eti)}</b></span>
           <span>Due to SARS <b className="text-text-primary">{randFmt(sarsDue)}</b></span>
         </div>
-        {belowMin.length > 0 && (
-          <p className="text-error text-[12px] mt-1">
-            {belowMin.map(p => p.employee ? `${p.employee.name} ${p.employee.surname}` : 'An employee').join(', ')}
-            {belowMin.length === 1 ? ' is' : ' are'} paid below the national minimum wage. No ETI can be claimed this month until this is fixed.
-          </p>
-        )}
       </div>
       )}
 
