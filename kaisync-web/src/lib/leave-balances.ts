@@ -1,16 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-/** One row of employee_leave_balances (HR-set). */
-export type LeaveBalanceRow = {
-  employee_id: string
-  leave_type: string
-  annual_days: number
-  used_before: number
-  expires_on: string | null
-}
-
 export type LeaveBalance = {
+  /** Days per year for this person. */
   annual: number
+  /** Share of the year's days earned so far (monthly build-up or new starter), 1 = all. */
+  factor: number
+  /** annual × factor */
+  entitled: number
+  /** Days carried over from last leave year that still count. */
+  carried: number
+  carriedExpiresOn: string | null
   usedBefore: number
   approved: number
   used: number
@@ -22,11 +21,17 @@ export type LeaveBalance = {
 
 export const balanceKey = (employeeId: string, leaveType: string) => `${employeeId}|${leaveType.trim().toLowerCase()}`
 
-export function computeBalance(row: LeaveBalanceRow | undefined, defaultAnnual: number, approved: number): LeaveBalance {
-  const annual = row ? Number(row.annual_days) : defaultAnnual
-  const usedBefore = row ? Number(row.used_before) : 0
-  const used = round2(usedBefore + approved)
-  return { annual, usedBefore, approved, used, remaining: round2(annual - used), expiresOn: row?.expires_on ?? null, custom: !!row }
+/** Balance from the server, or the plain company figure when there is none. */
+export function computeBalance(server: LeaveBalance | undefined, defaultAnnual: number): LeaveBalance {
+  if (server) return server
+  return { annual: defaultAnnual, factor: 1, entitled: defaultAnnual, carried: 0, carriedExpiresOn: null, usedBefore: 0, approved: 0, used: 0, remaining: defaultAnnual, expiresOn: null, custom: false }
+}
+
+/** The balance after HR saves new Annual / Used-before (same maths as the server). */
+export function withSaved(b: LeaveBalance, annual: number, usedBefore: number, expiresOn: string | null): LeaveBalance {
+  const entitled = round2(annual * b.factor)
+  const used = round2(usedBefore + b.approved)
+  return { ...b, annual, entitled, usedBefore, used, remaining: round2(entitled + b.carried - used), expiresOn, custom: true }
 }
 
 export function round2(n: number): number {
@@ -34,26 +39,31 @@ export function round2(n: number): number {
 }
 
 /**
- * HR balances and approved leave in each employee's current leave year (the leave year comes from Leave settings).
- * Only HR can read this; for others it comes back empty.
+ * Every active employee's balance for each leave type that is on, worked out by the server
+ * (leave year, monthly build-up, carried days). Only HR can read this; for others it comes back empty.
  */
 export async function loadLeaveBalances(
   supabase: SupabaseClient,
   companyId: string,
   employeeId?: string,
-): Promise<{ rows: Map<string, LeaveBalanceRow>; approved: Map<string, number>; years: Map<string, { start: string; end: string }>; error: string | null }> {
+): Promise<{ balances: Map<string, LeaveBalance>; years: Map<string, { start: string; end: string }>; error: string | null }> {
   const { data, error } = await supabase.rpc('hr_leave_summary' as never, { p_company_id: companyId, p_employee_id: employeeId ?? null } as never)
-  const rows = new Map<string, LeaveBalanceRow>()
-  const approved = new Map<string, number>()
+  const balances = new Map<string, LeaveBalance>()
   const years = new Map<string, { start: string; end: string }>()
-  type R = { employee_id: string; leave_type: string; approved: number; annual_days: number | null; used_before: number; expires_on: string | null; has_row: boolean; year_start: string; year_end: string }
+  type R = {
+    employee_id: string; leave_type: string; annual_days: number; factor: number; entitled: number; carried: number
+    carried_expires_on: string | null; carried_eff: number; used_before: number; approved: number; used: number
+    remaining: number; expires_on: string | null; has_row: boolean; year_start: string; year_end: string
+  }
   for (const r of ((data ?? []) as unknown as R[])) {
-    const k = balanceKey(r.employee_id, r.leave_type)
-    if (r.has_row) rows.set(k, { employee_id: r.employee_id, leave_type: r.leave_type, annual_days: Number(r.annual_days ?? 0), used_before: Number(r.used_before ?? 0), expires_on: r.expires_on })
-    if (Number(r.approved) > 0) approved.set(k, round2(Number(r.approved)))
+    balances.set(balanceKey(r.employee_id, r.leave_type), {
+      annual: Number(r.annual_days), factor: Number(r.factor), entitled: Number(r.entitled), carried: Number(r.carried_eff),
+      carriedExpiresOn: Number(r.carried) > 0 ? r.carried_expires_on : null, usedBefore: Number(r.used_before),
+      approved: Number(r.approved), used: Number(r.used), remaining: Number(r.remaining), expiresOn: r.expires_on, custom: !!r.has_row,
+    })
     years.set(r.employee_id, { start: r.year_start, end: r.year_end })
   }
-  return { rows, approved, years, error: error?.message ?? null }
+  return { balances, years, error: error?.message ?? null }
 }
 
 /** Import rows from the Excel template in one call. */
@@ -134,9 +144,13 @@ export function applyBalanceEdit(
     if (before < 0) return { error: `Used can't be less than the ${b.approved} day(s) already approved this year.` }
     return { annual: b.annual, usedBefore: before }
   }
-  const before = round2(b.annual - b.approved - value)
-  if (before < 0) return { annual: round2(value + b.approved), usedBefore: 0 }
-  return { annual: b.annual, usedBefore: before }
+  const before = round2(b.entitled + b.carried - b.approved - value)
+  if (before >= 0) return { annual: b.annual, usedBefore: before }
+  // More days left than this person has: raise their days per year to match.
+  const needed = value + b.approved - b.carried
+  const annual = round2(b.factor > 0 ? needed / b.factor : needed)
+  if (annual > 366) return { error: 'That is more than 366 days a year.' }
+  return { annual, usedBefore: 0 }
 }
 
 export function fmtDays(n: number): string {

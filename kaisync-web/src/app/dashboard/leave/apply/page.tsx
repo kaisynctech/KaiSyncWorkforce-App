@@ -1,6 +1,6 @@
 'use client'
 
-import { balanceKey, loadLeaveBalances, type LeaveBalanceRow } from '@/lib/leave-balances'
+import { balanceKey, loadLeaveBalances, type LeaveBalance } from '@/lib/leave-balances'
 import { Suspense, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -71,8 +71,7 @@ function ApplyLeaveContent() {
     setLoading(false)
   }
 
-  const [hrRows, setHrRows] = useState<Map<string, LeaveBalanceRow>>(new Map())
-  const [hrApproved, setHrApproved] = useState<Map<string, number> | null>(null)
+  const [hrBalances, setHrBalances] = useState<Map<string, LeaveBalance> | null>(null)
 
   async function loadEmployee(empId: string) {
     if (!companyId) return
@@ -90,7 +89,7 @@ function ApplyLeaveContent() {
       return
     }
     setEmployeeName(`${emp.name} ${emp.surname}`)
-    void loadLeaveBalances(supabase, companyId, empId).then(b => { setHrRows(b.rows); if (!b.error) setHrApproved(b.approved) })
+    void loadLeaveBalances(supabase, companyId, empId).then(b => { if (!b.error) setHrBalances(b.balances) })
     setError(null)
 
     const yearStart = `${new Date().getFullYear()}-01-01`
@@ -156,9 +155,9 @@ function ApplyLeaveContent() {
   const totalDays = startDate && endDate ? calcLeaveTotalDays(startDate, endDate) : 0
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
   const annual = getCompanyAnnualDays(leaveType, leaveSettings)
-  const used = hrApproved && selectedEmployeeId ? (hrApproved.get(balanceKey(selectedEmployeeId, leaveType)) ?? 0) : (usedByType[leaveType] ?? 0)
-  const hrRow = selectedEmployeeId ? hrRows.get(balanceKey(selectedEmployeeId, leaveType)) : undefined
-  const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)
+  const hrBal = selectedEmployeeId ? hrBalances?.get(balanceKey(selectedEmployeeId, leaveType)) : undefined
+  const used = hrBal ? hrBal.used : (usedByType[leaveType] ?? 0)
+  const remaining = hrBal ? hrBal.remaining : Math.max(0, annual - used)
 
   if (loading) {
     return <div className="p-4 text-text-secondary text-[13px]">Loading…</div>
@@ -209,11 +208,11 @@ function ApplyLeaveContent() {
         <div className="bg-surface-elevated rounded-lg px-3 py-2 text-[13px] flex flex-wrap gap-x-4 gap-y-1">
           <span>
             <span className="text-text-secondary">Annual: </span>
-            <span className="font-semibold text-text-primary">{hrRow ? Number(hrRow.annual_days) : annual}</span>
+            <span className="font-semibold text-text-primary">{hrBal ? hrBal.annual : annual}</span>
           </span>
           <span>
             <span className="text-text-secondary">Used YTD: </span>
-            <span className="font-semibold text-text-primary">{hrRow ? Math.round((used + Number(hrRow.used_before)) * 100) / 100 : used}</span>
+            <span className="font-semibold text-text-primary">{used}</span>
           </span>
           <span>
             <span className="text-text-secondary">Remaining: </span>
@@ -240,6 +239,9 @@ function ApplyLeaveContent() {
         <div className="bg-surface-elevated rounded-lg px-3 py-2 text-[13px]">
           <span className="text-text-secondary">Total days: </span>
           <span className="text-primary font-semibold">{totalDays}</span>
+          {totalDays > remaining && remaining >= 0 && (
+            <span className="block text-[12px] text-amber-700 mt-1">This is more than the {remaining} day(s) left. You can still save it as HR.</span>
+          )}
         </div>
 
         <FormField label="Reason *">

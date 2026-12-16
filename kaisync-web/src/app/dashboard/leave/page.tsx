@@ -2,7 +2,7 @@
 
 import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
 import { LeaveSettingsPanel } from '@/components/leave/LeaveSettingsPanel'
-import { balanceKey as lbKey, loadLeaveBalances, type LeaveBalanceRow } from '@/lib/leave-balances'
+import { balanceKey as lbKey, loadLeaveBalances, type LeaveBalance } from '@/lib/leave-balances'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
@@ -117,8 +117,7 @@ export default function LeavePage() {
   const [seesAll, setSeesAll] = useState(true)
   const [tab, setTab] = useState<Tab>('pending')
   const [view, setView] = useState<'requests' | 'balances' | 'settings'>('requests')
-  const [balanceRows, setBalanceRows] = useState<Map<string, LeaveBalanceRow>>(new Map())
-  const [yearApproved, setYearApproved] = useState<Map<string, number> | null>(null)
+  const [hrBalances, setHrBalances] = useState<Map<string, LeaveBalance> | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -176,7 +175,7 @@ export default function LeavePage() {
     setScopeIds(ids)
     setSeesAll(scopeRes.seesAll || viewerSeesAllCompany(scopeRes.viewer.access_level))
     if (settingsRes.ok) setLeaveSettings(settingsRes.data)
-    void loadLeaveBalances(supabase, member.companyId).then(b => { setBalanceRows(b.rows); if (!b.error) setYearApproved(b.approved) })
+    void loadLeaveBalances(supabase, member.companyId).then(b => { if (!b.error) setHrBalances(b.balances) })
 
     const inScope = (employeeId: string) => !ids || ids.has(employeeId)
     setRequests(((reqsRes.data ?? []) as LeaveRequest[]).filter(r => inScope(r.employee_id)))
@@ -589,10 +588,10 @@ export default function LeavePage() {
                         const badge = STATUS_BADGES[req.status] ?? STATUS_BADGES.cancelled
                         const empName = emp ? `${emp.name} ${emp.surname}` : 'Unknown'
                         const balanceKey = `${req.employee_id}:${req.leave_type}`
-                        const used = yearApproved ? (yearApproved.get(lbKey(req.employee_id, req.leave_type)) ?? 0) : (usedByKey[balanceKey] ?? 0)
+                        const hrBal = hrBalances?.get(lbKey(req.employee_id, req.leave_type))
+                        const used = hrBal ? hrBal.used : (usedByKey[balanceKey] ?? 0)
                         const annual = getCompanyAnnualDays(req.leave_type, leaveSettings)
-                        const hrRow = balanceRows.get(lbKey(req.employee_id, req.leave_type))
-                        const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)
+                        const remaining = hrBal ? hrBal.remaining : Math.max(0, annual - used)
 
                         return (
                           <tr key={req.id} className="border-b border-divider last:border-0 hover:bg-background">
@@ -668,10 +667,10 @@ export default function LeavePage() {
                       const badge = STATUS_BADGES[req.status] ?? STATUS_BADGES.cancelled
                       const empName = emp ? `${emp.name} ${emp.surname}` : 'Unknown'
                       const balanceKey = `${req.employee_id}:${req.leave_type}`
-                      const used = yearApproved ? (yearApproved.get(lbKey(req.employee_id, req.leave_type)) ?? 0) : (usedByKey[balanceKey] ?? 0)
+                      const hrBal = hrBalances?.get(lbKey(req.employee_id, req.leave_type))
+                      const used = hrBal ? hrBal.used : (usedByKey[balanceKey] ?? 0)
                       const annual = getCompanyAnnualDays(req.leave_type, leaveSettings)
-                      const hrRow = balanceRows.get(lbKey(req.employee_id, req.leave_type))
-                      const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)
+                      const remaining = hrBal ? hrBal.remaining : Math.max(0, annual - used)
                       return (
                         <DataCard key={req.id}>
                           <div className="flex items-start justify-between gap-2">

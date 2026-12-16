@@ -20,7 +20,7 @@ const card = 'bg-surface border border-divider rounded-lg overflow-hidden'
 const head = 'px-4 py-2.5 border-b border-divider'
 
 type Person = { id: string; name: string; surname: string; employee_number: string | null }
-type TypeRow = { key: string; label: string; days: string; on: boolean; custom: boolean }
+type TypeRow = { key: string; label: string; days: string; on: boolean; custom: boolean; carry: string; months: string }
 type Preview = {
   row: number
   person: Person | null
@@ -77,6 +77,10 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
   const [startDay, setStartDay] = useState(1)
   const [types, setTypes] = useState<TypeRow[]>([])
   const [newType, setNewType] = useState('')
+  const [accrual, setAccrual] = useState<'upfront' | 'monthly'>('upfront')
+  const [allowNegative, setAllowNegative] = useState(false)
+  const [minNotice, setMinNotice] = useState('0')
+  const [showBalances, setShowBalances] = useState(true)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [preview, setPreview] = useState<Preview[] | null>(null)
@@ -94,11 +98,17 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     setStartMonth(m)
     setStartDay(d)
     const off = readDisabledLeaveTypes(s)
+    const rules = (s.leave_rules && typeof s.leave_rules === 'object' ? s.leave_rules : {}) as Record<string, { carry_max?: number | null; carry_expire_months?: number | null }>
+    const ruleOf = (k: string) => ({ carry: rules[k]?.carry_max != null ? String(rules[k]!.carry_max) : '', months: rules[k]?.carry_expire_months != null ? String(rules[k]!.carry_expire_months) : '' })
+    setAccrual(s.accrual_mode === 'monthly' ? 'monthly' : 'upfront')
+    setAllowNegative(s.allow_negative === true)
+    setMinNotice(typeof s.min_notice_days === 'number' || typeof s.min_notice_days === 'string' ? String(s.min_notice_days) : '0')
+    setShowBalances(s.show_balances_to_employees !== false)
     const builtIn = leaveEntitlementFields().map(f => {
       const opt = resolveLeaveTypeOptions({ ...s, disabled_leave_types: [] }).find(o => o.key === f.leaveType)
-      return { key: f.leaveType, label: f.label, days: String(opt?.annualDays ?? f.defaultDays), on: !off.has(f.leaveType.toLowerCase()), custom: false }
+      return { key: f.leaveType, label: f.label, days: String(opt?.annualDays ?? f.defaultDays), on: !off.has(f.leaveType.toLowerCase()), custom: false, ...ruleOf(f.leaveType) }
     })
-    const custom = readCustomLeaveTypes(s).map(t => ({ key: t.name, label: t.name, days: String(t.days), on: !off.has(t.name.toLowerCase()), custom: true }))
+    const custom = readCustomLeaveTypes(s).map(t => ({ key: t.name, label: t.name, days: String(t.days), on: !off.has(t.name.toLowerCase()), custom: true, ...ruleOf(t.name) }))
     setTypes([...builtIn, ...custom])
     setLoading(false)
   }, [companyId])
@@ -119,6 +129,18 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     }
     patch.custom_leave_types = types.filter(t => t.custom).map(t => ({ name: t.key, days: Number(t.days) }))
     patch.disabled_leave_types = types.filter(t => !t.on).map(t => t.key)
+    const rules: Record<string, { carry_max: number | null; carry_expire_months: number | null }> = {}
+    for (const t of types) {
+      if (t.carry.trim() !== '' && (!/^\d+(\.\d+)?$/.test(t.carry.trim()) || Number(t.carry) > 366)) { setMsg({ ok: false, text: `${t.label}: carry over must be 0 to 366 days.` }); return }
+      if (t.months.trim() !== '' && (!/^\d+$/.test(t.months.trim()) || Number(t.months) > 36)) { setMsg({ ok: false, text: `${t.label}: carried days must expire within 36 months.` }); return }
+      rules[t.key] = { carry_max: t.carry.trim() === '' ? null : Number(t.carry), carry_expire_months: t.months.trim() === '' ? null : Number(t.months) }
+    }
+    patch.leave_rules = rules
+    patch.accrual_mode = accrual
+    patch.allow_negative = allowNegative
+    if (!/^\d+$/.test(minNotice.trim()) || Number(minNotice) > 365) { setMsg({ ok: false, text: 'Notice must be 0 to 365 days.' }); return }
+    patch.min_notice_days = Number(minNotice)
+    patch.show_balances_to_employees = showBalances
     setSaving(true)
     const err = await saveLeaveSettingsPatch(createClient(), companyId, patch)
     setSaving(false)
@@ -132,7 +154,7 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     if (err) { setMsg({ ok: false, text: err }); return }
     if (types.filter(t => t.custom).length >= CUSTOM_LEAVE_TYPE_LIMIT) { setMsg({ ok: false, text: `At most ${CUSTOM_LEAVE_TYPE_LIMIT} additional leave types.` }); return }
     const name = normalizeLeavePolicyName(newType)!
-    setTypes([...types, { key: name, label: name, days: '0', on: true, custom: true }])
+    setTypes([...types, { key: name, label: name, days: '0', on: true, custom: true, carry: '', months: '' }])
     setNewType('')
     setMsg(null)
   }
@@ -146,12 +168,12 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
       supabase.from('employees').select('id, name, surname, employee_number').eq('company_id', companyId).eq('is_active', true).order('surname'),
       loadLeaveBalances(supabase, companyId),
     ])
-    return { people: (data ?? []) as Person[], rows: b.rows, approved: b.approved }
+    return { people: (data ?? []) as Person[], balances: b.balances }
   }
 
   async function downloadTemplate() {
     setImportMsg(null)
-    const { people, rows, approved } = await loadPeopleAndBalances()
+    const { people, balances } = await loadPeopleAndBalances()
     const header = ['Employee no.', 'Name', 'Surname']
     for (const t of excelTypes) header.push(`${t.label} – days`, `${t.label} – used`, `${t.label} – expires (YYYY-MM-DD)`)
     header.push('KaiSync ID (do not change)')
@@ -159,8 +181,7 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     for (const p of people) {
       const line: (string | number)[] = [p.employee_number ?? '', p.name, p.surname]
       for (const t of excelTypes) {
-        const k = balanceKey(p.id, t.key)
-        const b = computeBalance(rows.get(k), t.annualDays, approved.get(k) ?? 0)
+        const b = computeBalance(balances.get(balanceKey(p.id, t.key)), t.annualDays)
         line.push(b.annual, b.used, b.expiresOn ?? '')
       }
       line.push(p.id)
@@ -185,7 +206,7 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     const col = (label: string) => header.findIndex(h => h.toLowerCase() === label.toLowerCase())
     const idCol = header.findIndex(h => h.toLowerCase().startsWith('kaisync id'))
     const numCol = col('Employee no.')
-    const { people, rows, approved } = await loadPeopleAndBalances()
+    const { people, balances } = await loadPeopleAndBalances()
     const byId = new Map(people.map(p => [p.id, p]))
     const byNum = new Map(people.filter(p => p.employee_number).map(p => [String(p.employee_number).trim().toLowerCase(), p]))
     const out: Preview[] = []
@@ -207,8 +228,7 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
         if (!person) { out.push({ ...base, status: 'error', note: numText ? `Employee number ${numText} not found` : 'Employee not found' }); break }
         if (dv === 'bad' || uv === 'bad') { out.push({ ...base, status: 'error', note: 'Days must be numbers from 0 to 366' }); continue }
         if (ev === null) { out.push({ ...base, status: 'error', note: 'Expiry date must look like 2027-06-30' }); continue }
-        const k = balanceKey(person.id, t.key)
-        const cur = computeBalance(rows.get(k), t.annualDays, approved.get(k) ?? 0)
+        const cur = computeBalance(balances.get(balanceKey(person.id, t.key)), t.annualDays)
         const annual = dv ?? cur.annual
         const used = uv ?? cur.used
         const usedBefore = round2(used - cur.approved)
@@ -280,6 +300,8 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
           <thead><tr className="border-b border-divider bg-surface-elevated">
             <th className="text-left px-4 py-2 text-[11px] font-semibold text-text-secondary">Leave type</th>
             <th className="text-right px-4 py-2 text-[11px] font-semibold text-text-secondary">Days per year</th>
+            <th className="text-right px-4 py-2 text-[11px] font-semibold text-text-secondary">Carry over (max days)</th>
+            <th className="text-right px-4 py-2 text-[11px] font-semibold text-text-secondary">Carried days expire after</th>
             <th className="text-left px-4 py-2 text-[11px] font-semibold text-text-secondary">On</th>
             <th className="w-10" />
           </tr></thead>
@@ -292,6 +314,15 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
                   <input type="number" min="0" max="366" step="1" value={t.days} className={`${box} w-20 text-right`}
                     onChange={e => setTypes(types.map((x, j) => (j === i ? { ...x, days: e.target.value } : x)))} />
                 </td>
+                <td className="px-4 py-1.5 text-right">
+                  <input type="number" min="0" max="366" step="0.5" value={t.carry} placeholder="None" className={`${box} w-20 text-right`}
+                    onChange={e => setTypes(types.map((x, j) => (j === i ? { ...x, carry: e.target.value } : x)))} />
+                </td>
+                <td className="px-4 py-1.5 text-right whitespace-nowrap">
+                  <input type="number" min="0" max="36" step="1" value={t.months} placeholder="Never" disabled={t.carry.trim() === '' || Number(t.carry) === 0} className={`${box} w-16 text-right disabled:opacity-40`}
+                    onChange={e => setTypes(types.map((x, j) => (j === i ? { ...x, months: e.target.value } : x)))} />
+                  <span className="text-[11px] text-text-secondary ml-1">months</span>
+                </td>
                 <td className="px-4 py-1.5"><input type="checkbox" checked={t.on} onChange={e => setTypes(types.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)))} /></td>
                 <td className="px-2 py-1.5">{t.custom && (
                   <button type="button" title="Remove" onClick={() => setTypes(types.filter((_, j) => j !== i))} className="text-text-secondary hover:text-error">
@@ -303,6 +334,31 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
         <div className="px-4 py-2 flex flex-wrap gap-2 border-t border-divider">
           <input value={newType} onChange={e => setNewType(e.target.value)} placeholder="New leave type, e.g. Long service leave" className={`${box} flex-1 min-w-[200px] max-w-sm`} />
           <button type="button" onClick={addType} className="h-8 px-3 rounded-sm border border-border text-[13px] font-medium hover:border-primary">+ Add leave type</button>
+        </div>
+      </div>
+
+      <div className={card}>
+        <div className={head}>
+          <p className="text-[13px] font-semibold text-text-primary">How annual leave builds up</p>
+          <p className="text-[12px] text-text-secondary">Carry over: unused days move to the next leave year (up to the maximum) and expire the number of months after the year ends. Leave taken uses carried days first.</p>
+        </div>
+        <div className="p-4 flex flex-wrap gap-3">
+          <label className={radio(accrual === 'upfront')}><input type="radio" checked={accrual === 'upfront'} onChange={() => setAccrual('upfront')} className="mt-1" />
+            <span><span className="block text-[13px] font-semibold">All at the start of the leave year</span><span className="text-[11px] text-text-secondary">New starters get the share of the year that is left</span></span></label>
+          <label className={radio(accrual === 'monthly')}><input type="radio" checked={accrual === 'monthly'} onChange={() => setAccrual('monthly')} className="mt-1" />
+            <span><span className="block text-[13px] font-semibold">Monthly</span><span className="text-[11px] text-text-secondary">Days per year ÷ 12 for each full month (15 days = 1.25 a month)</span></span></label>
+        </div>
+      </div>
+
+      <div className={card}>
+        <div className={head}><p className="text-[13px] font-semibold text-text-primary">Applying for leave</p></div>
+        <div className="px-4 py-2 divide-y divide-divider text-[13px]">
+          <label className="flex items-center justify-between gap-3 py-2"><span>Employees may apply for more days than they have left</span>
+            <input type="checkbox" checked={allowNegative} onChange={e => setAllowNegative(e.target.checked)} /></label>
+          <label className="flex items-center justify-between gap-3 py-2"><span>Minimum notice for annual leave (days)</span>
+            <input type="number" min="0" max="365" value={minNotice} onChange={e => setMinNotice(e.target.value)} className={`${box} w-20 text-right`} /></label>
+          <label className="flex items-center justify-between gap-3 py-2"><span>Show leave balances to employees in the app</span>
+            <input type="checkbox" checked={showBalances} onChange={e => setShowBalances(e.target.checked)} /></label>
         </div>
       </div>
 

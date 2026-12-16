@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { loadLeaveSettings, resolveLeaveTypeOptions, type LeaveSettingsMap } from '@/lib/leave-settings'
 import {
-  applyBalanceEdit, balanceKey, computeBalance, fmtDays, loadLeaveBalances, saveLeaveBalance, setLeaveExpiry,
-  type LeaveBalance, type LeaveBalanceRow,
+  applyBalanceEdit, balanceKey, computeBalance, fmtDays, loadLeaveBalances, saveLeaveBalance, setLeaveExpiry, withSaved,
+  type LeaveBalance,
 } from '@/lib/leave-balances'
 
 type Person = { id: string; name: string; surname: string; employee_number: string | null }
@@ -116,8 +116,7 @@ export function LeaveBalancesTable({
   const single = !!employeeId
   const [people, setPeople] = useState<Person[]>([])
   const [settings, setSettings] = useState<LeaveSettingsMap>({})
-  const [rows, setRows] = useState<Map<string, LeaveBalanceRow>>(new Map())
-  const [approved, setApproved] = useState<Map<string, number>>(new Map())
+  const [balances, setBalances] = useState<Map<string, LeaveBalance>>(new Map())
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [typeKey, setTypeKey] = useState('Annual Leave')
@@ -136,8 +135,7 @@ export function LeaveBalancesTable({
     ])
     if (s.ok) setSettings(s.data)
     setPeople(((p.data ?? []) as Person[]))
-    setRows(b.rows)
-    setApproved(b.approved)
+    setBalances(b.balances)
     if (b.error) setMsg({ ok: false, text: b.error })
     setLoading(false)
   }, [companyId, employeeId, single])
@@ -147,8 +145,7 @@ export function LeaveBalancesTable({
   const types = useMemo(() => resolveLeaveTypeOptions(settings).filter(t => t.key !== 'Unpaid Leave'), [settings])
   const defaultFor = useCallback((key: string) => types.find(t => t.key === key)?.annualDays ?? 0, [types])
   const balanceOf = (personId: string, key: string) => {
-    const k = balanceKey(personId, key)
-    return computeBalance(rows.get(k), defaultFor(key), approved.get(k) ?? 0)
+    return computeBalance(balances.get(balanceKey(personId, key)), defaultFor(key))
   }
 
   async function commit(personId: string, key: string, b: LeaveBalance, field: 'annual' | 'used' | 'remaining' | 'expires', value: number | string | null): Promise<boolean> {
@@ -165,9 +162,9 @@ export function LeaveBalancesTable({
     }
     const err = await saveLeaveBalance(createClient(), personId, key, annual, usedBefore, expires)
     if (err) { setMsg({ ok: false, text: err }); return false }
-    const next = new Map(rows)
-    next.set(balanceKey(personId, key), { employee_id: personId, leave_type: key, annual_days: annual, used_before: usedBefore, expires_on: expires })
-    setRows(next)
+    const next = new Map(balances)
+    next.set(balanceKey(personId, key), withSaved(b, annual, usedBefore, expires))
+    setBalances(next)
     onChanged?.()
     return true
   }
@@ -221,6 +218,8 @@ export function LeaveBalancesTable({
         <td className="px-3 py-1.5 text-right">
           <DaysInput value={b.annual} onCommit={n => commit(personId, key, b, 'annual', n)} />
           {b.custom && Math.abs(b.annual - defaultFor(key)) > 0.005 && <span className="block text-[10.5px] text-text-secondary">company: {fmtDays(defaultFor(key))}</span>}
+          {b.factor < 0.9999 && <span className="block text-[10.5px] text-text-secondary">{fmtDays(b.entitled)} earned so far</span>}
+          {b.carried > 0 && <span className="block text-[10.5px] text-blue-700">+{fmtDays(b.carried)} carried{b.carriedExpiresOn ? `, expire ${b.carriedExpiresOn.split('-').reverse().join('-')}` : ''}</span>}
         </td>
         <td className="px-3 py-1.5 text-right">
           <DaysInput value={b.used} onCommit={n => commit(personId, key, b, 'used', n)} />
@@ -280,7 +279,7 @@ export function LeaveBalancesTable({
       </div>
       <p className="px-3 py-2 border-t border-divider text-[11px] text-text-secondary">
         {single ? '' : `${shownPeople.length} employee${shownPeople.length === 1 ? '' : 's'}${selected.size ? ` · ${selected.size} selected` : ''} · `}
-        Changes save when you leave the box. Remaining = Annual − Used; change one and the others follow. Approved leave this year is counted in Used.
+        Changes save when you leave the box. Remaining = Annual (earned so far) + days carried over − Used; change one and the others follow. Approved leave this leave year is counted in Used.
       </p>
       {dialog && (
         <ExpiryDialog

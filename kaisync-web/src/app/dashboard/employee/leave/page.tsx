@@ -117,6 +117,8 @@ export default function EmployeeLeavePage() {
   const [editRequest, setEditRequest] = useState<LeaveRequest | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  type MyBal = { leave_type: string; annual: number; entitled: number; carried: number; carried_expires_on: string | null; used: number; remaining: number; expires_on: string | null }
+  const [myLeave, setMyLeave] = useState<{ show: boolean; allow_negative: boolean; min_notice_days: number; balances: MyBal[] } | null>(null)
   const [companyId, setCompanyId] = useState<string | null>(null)
   const [empId, setEmpId] = useState<string | null>(null)
   const [removeExistingAttachment, setRemoveExistingAttachment] = useState(false)
@@ -187,6 +189,14 @@ export default function EmployeeLeavePage() {
       sessionToken: liveCodeTok ?? member.sessionToken,
     })
     if (settingsRes.ok) setLeaveSettings(settingsRes.data)
+    // Balances and rules from Leave settings (HR-set days, leave year, carried days).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const balRes = await (supabase.rpc as any)('employee_get_my_leave_balances', {
+      p_company_id: member.companyId,
+      p_employee_id: member.employeeId,
+      p_session_token: tok,
+    })
+    if (!balRes.error && balRes.data) setMyLeave(balRes.data)
     setLoading(false)
   }
 
@@ -218,6 +228,24 @@ export default function EmployeeLeavePage() {
     if (endDate < startDate) {
       setFormError('End date cannot be before start date.')
       return
+    }
+    if (myLeave) {
+      const days = calcLeaveTotalDays(startDate, endDate)
+      const bal = myLeave.balances.find(b => b.leave_type.toLowerCase() === leaveType.toLowerCase())
+      const alreadyCounted = editRequest && editRequest.status === 'approved' && editRequest.leave_type === leaveType ? Number(editRequest.total_days ?? 0) : 0
+      if (!myLeave.allow_negative && bal && days > Number(bal.remaining) + alreadyCounted + 0.001) {
+        setFormError(`You have ${Number(bal.remaining)} day(s) of ${leaveType} left. Ask HR if you need more.`)
+        return
+      }
+      if (myLeave.min_notice_days > 0 && leaveType === 'Annual Leave') {
+        const earliest = new Date()
+        earliest.setDate(earliest.getDate() + myLeave.min_notice_days)
+        const earliestIso = `${earliest.getFullYear()}-${String(earliest.getMonth() + 1).padStart(2, '0')}-${String(earliest.getDate()).padStart(2, '0')}`
+        if (startDate < earliestIso) {
+          setFormError(`Annual leave needs ${myLeave.min_notice_days} day(s) notice. The earliest start date is ${earliestIso}.`)
+          return
+        }
+      }
     }
     setSubmitting(true)
     setFormError(null)
@@ -312,7 +340,12 @@ export default function EmployeeLeavePage() {
     setStatusFilter([])
   }
 
-  const summary = summarizeCompanyLeave(requests, leaveSettings)
+  const calcSummary = summarizeCompanyLeave(requests, leaveSettings)
+  // Use the balances from Leave settings when the company shows them; hide balances when it doesn't.
+  const summary = myLeave && !myLeave.show ? [] : myLeave ? calcSummary.map(s => {
+    const b = myLeave.balances.find(x => x.leave_type.toLowerCase() === s.leave_type.toLowerCase())
+    return b ? { ...s, annual_days: Number(b.entitled) + Number(b.carried), days_approved: Number(b.used), days_remaining: Number(b.remaining) } : s
+  }) : calcSummary
   const filteredBalances = summary.filter(s => matchText(s.leave_type, balanceTypeFilter))
   const hasBalanceFilters = !!balanceTypeFilter
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
