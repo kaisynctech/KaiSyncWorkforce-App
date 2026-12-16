@@ -1,5 +1,7 @@
 'use client'
 
+import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
+import { balanceKey as lbKey, loadLeaveBalances, type LeaveBalanceRow } from '@/lib/leave-balances'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
@@ -113,6 +115,8 @@ export default function LeavePage() {
   const [leaveSettings, setLeaveSettings] = useState<LeaveSettingsMap>({})
   const [seesAll, setSeesAll] = useState(true)
   const [tab, setTab] = useState<Tab>('pending')
+  const [view, setView] = useState<'requests' | 'balances'>('requests')
+  const [balanceRows, setBalanceRows] = useState<Map<string, LeaveBalanceRow>>(new Map())
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -150,7 +154,7 @@ export default function LeavePage() {
       loadLeaveSettings(supabase, member.companyId),
       supabase
         .from('leave_requests')
-        .select('*, employees(name, surname, employee_number, paid_leave_balance, sick_leave_balance)')
+        .select('*, employees(name, surname, employee_number)')
         .eq('company_id', member.companyId)
         .order('created_at', { ascending: false }),
       supabase
@@ -170,6 +174,7 @@ export default function LeavePage() {
     setScopeIds(ids)
     setSeesAll(scopeRes.seesAll || viewerSeesAllCompany(scopeRes.viewer.access_level))
     if (settingsRes.ok) setLeaveSettings(settingsRes.data)
+    void loadLeaveBalances(supabase, member.companyId).then(b => setBalanceRows(b.rows))
 
     const inScope = (employeeId: string) => !ids || ids.has(employeeId)
     setRequests(((reqsRes.data ?? []) as LeaveRequest[]).filter(r => inScope(r.employee_id)))
@@ -366,7 +371,24 @@ export default function LeavePage() {
         <p className="px-4 py-2 text-error text-[13px] shrink-0">{error}</p>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+      {seesAll && companyId && (
+        <div className="shrink-0 flex gap-1 px-4 pt-3">
+          {(['requests', 'balances'] as const).map(v => (
+            <button key={v} type="button" onClick={() => setView(v)}
+              className={`h-8 px-4 rounded text-[13px] font-medium ${view === v ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary border border-divider bg-surface'}`}>
+              {v === 'requests' ? 'Requests' : 'Leave balances'}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {view === 'balances' && seesAll && companyId && (
+        <div className="flex-1 overflow-y-auto p-4">
+          <LeaveBalancesTable companyId={companyId} />
+        </div>
+      )}
+
+      <div className={`flex-1 overflow-y-auto p-4 space-y-3 ${view === 'balances' && seesAll && companyId ? 'hidden' : ''}`}>
         {!loading && onLeaveToday.length > 0 && (
           <div className="bg-surface border border-divider rounded-lg overflow-hidden">
             <button
@@ -561,8 +583,8 @@ export default function LeavePage() {
                         const balanceKey = `${req.employee_id}:${req.leave_type}`
                         const used = usedByKey[balanceKey] ?? 0
                         const annual = getCompanyAnnualDays(req.leave_type, leaveSettings)
-                        const hrLeft = req.leave_type === 'Annual Leave' ? emp?.paid_leave_balance : req.leave_type === 'Sick Leave' ? emp?.sick_leave_balance : null
-                        const remaining = hrLeft != null ? Number(hrLeft) : Math.max(0, annual - used)
+                        const hrRow = balanceRows.get(lbKey(req.employee_id, req.leave_type))
+                        const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)
 
                         return (
                           <tr key={req.id} className="border-b border-divider last:border-0 hover:bg-background">
@@ -640,8 +662,8 @@ export default function LeavePage() {
                       const balanceKey = `${req.employee_id}:${req.leave_type}`
                       const used = usedByKey[balanceKey] ?? 0
                       const annual = getCompanyAnnualDays(req.leave_type, leaveSettings)
-                      const hrLeft = req.leave_type === 'Annual Leave' ? emp?.paid_leave_balance : req.leave_type === 'Sick Leave' ? emp?.sick_leave_balance : null
-                      const remaining = hrLeft != null ? Number(hrLeft) : Math.max(0, annual - used)
+                      const hrRow = balanceRows.get(lbKey(req.employee_id, req.leave_type))
+                      const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)
                       return (
                         <DataCard key={req.id}>
                           <div className="flex items-start justify-between gap-2">

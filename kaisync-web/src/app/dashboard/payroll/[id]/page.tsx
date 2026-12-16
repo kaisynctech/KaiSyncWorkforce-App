@@ -21,7 +21,9 @@ import {
   type PayslipExtraLine,
 } from '@/lib/payslip-extra-lines'
 import { downloadPayslipTemplatePdf, imageUrlToDataUrl } from '@/lib/payslip-pdf'
-import { setEmployeeLeaveLeft } from '@/lib/leave-left'
+import { setLeaveRemaining } from '@/lib/leave-balances'
+import { getCompanyAnnualDays, loadLeaveSettings } from '@/lib/leave-settings'
+import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
 import { emailPayslip, payslipEmailSummary } from '@/lib/payroll/payslip-email'
 import { PayslipEmailNotice, type PayslipEmailSummary } from '@/components/payroll/PayslipEmailNotice'
 import { companyLetterhead } from '@/lib/letterhead'
@@ -412,6 +414,8 @@ export default function PayslipDetailPage() {
   const [paidLeaveText, setPaidLeaveText] = useState('')
   const [paidLeaveExpires, setPaidLeaveExpires] = useState('')
   const paidLeaveExpiresSaved = useRef('')
+  const [leaveTick, setLeaveTick] = useState(0)
+  const leaveDefaults = useRef<{ annual: number; sick: number }>({ annual: 15, sick: 10 })
   const [sickLeaveText, setSickLeaveText] = useState('')
   const overtimeRateSaved = useRef<number | null>(null)
   const paidLeaveSaved = useRef<number | null>(null)
@@ -667,6 +671,9 @@ export default function PayslipDetailPage() {
       setOtMultiplier(companyOt)
     }
 
+    void loadLeaveSettings(supabase, p.company_id).then(res => {
+      if (res.ok) leaveDefaults.current = { annual: getCompanyAnnualDays('Annual Leave', res.data), sick: getCompanyAnnualDays('Sick Leave', res.data) }
+    })
     const year = (p.period_start ?? '').slice(0, 4)
     let computedPaid: number | null = null
     let computedSick: number | null = null
@@ -1013,8 +1020,10 @@ export default function PayslipDetailPage() {
     if (value != null && previous != null && Math.abs(value - previous) < 0.005) return
     if (!payment) return
     setErrorMsg(null)
-    const res = await setEmployeeLeaveLeft(createClient(), payment.employee_id, which === 'paid' ? 'annual' : 'sick', value, paidLeaveExpires || null)
-    if (!res.ok) { setErrorMsg(res.message); return }
+    const err = await setLeaveRemaining(createClient(), payment.employee_id, which === 'paid' ? 'Annual Leave' : 'Sick Leave', value,
+      which === 'paid' ? leaveDefaults.current.annual : leaveDefaults.current.sick, which === 'paid' ? (paidLeaveExpires || null) : null)
+    if (err) { setErrorMsg(err); return }
+    setLeaveTick(t => t + 1)
     const text = value == null ? '' : String(value)
     if (which === 'paid') {
       paidLeaveSaved.current = value
@@ -1032,11 +1041,28 @@ export default function PayslipDetailPage() {
     setErrorMsg(null)
     // The expiry belongs to the annual days left, so save both together.
     const days = paidLeaveText.trim() === '' ? null : moneyValue(paidLeaveText)
-    const res = await setEmployeeLeaveLeft(createClient(), payment.employee_id, 'annual', days, next || null)
-    if (!res.ok) { setErrorMsg(res.message); return }
+    const err = await setLeaveRemaining(createClient(), payment.employee_id, 'Annual Leave', days, leaveDefaults.current.annual, next || null)
+    if (err) { setErrorMsg(err); return }
+    setLeaveTick(t => t + 1)
     paidLeaveExpiresSaved.current = next
     paidLeaveSaved.current = days
     paidLeaveShown.current = days == null ? '' : String(days)
+  }
+
+  /** After the leave balances table changes, show the new days on the payslip. */
+  async function refreshLeaveBoxes() {
+    if (!payment) return
+    const { data } = await createClient().from('employees')
+      .select('paid_leave_balance, sick_leave_balance, paid_leave_expires_on')
+      .eq('id', payment.employee_id).maybeSingle()
+    const row = data as { paid_leave_balance: number | null; sick_leave_balance: number | null; paid_leave_expires_on: string | null } | null
+    if (!row) return
+    const paid = row.paid_leave_balance == null ? null : Number(row.paid_leave_balance)
+    const sick = row.sick_leave_balance == null ? null : Number(row.sick_leave_balance)
+    if (paid != null) { paidLeaveSaved.current = paid; paidLeaveShown.current = String(paid); setPaidLeaveText(String(paid)) }
+    if (sick != null) { sickLeaveSaved.current = sick; sickLeaveShown.current = String(sick); setSickLeaveText(String(sick)) }
+    setPaidLeaveExpires(row.paid_leave_expires_on ?? '')
+    paidLeaveExpiresSaved.current = row.paid_leave_expires_on ?? ''
   }
 
   async function saveBank(next: { name: string; branch: string; account: string }) {
@@ -2126,6 +2152,8 @@ export default function PayslipDetailPage() {
         </div>
         {emailMsg && <p className="text-success text-[12px] font-medium text-right">{emailMsg}</p>}
         <PayslipEmailNotice summary={emailNotice} onClose={() => setEmailNotice(null)} emailFieldId="payslip-employee-email" />
+
+        <LeaveBalancesTable key={leaveTick} companyId={payment.company_id} employeeId={payment.employee_id} onChanged={() => { void refreshLeaveBoxes() }} />
 
         {/* Audit Trail */}
         {auditEntries.length > 0 && (

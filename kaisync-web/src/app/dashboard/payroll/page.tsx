@@ -1,5 +1,6 @@
 'use client'
 
+import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
 import { useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { PayrollTabs } from '@/components/payroll/PayrollTabs'
@@ -143,7 +144,8 @@ function fmtPeriod(start: string, end: string) {
 export default function PayrollPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const section = searchParams.get('tab') === 'bank' ? 'bank' : 'payslips'
+  const tabParam = searchParams.get('tab')
+  const section = tabParam === 'bank' ? 'bank' : tabParam === 'leave' ? 'leave' : 'payslips'
 
   // persist company across re-renders without triggering re-fetch
   const companyIdRef = useRef<string | null>(null)
@@ -708,6 +710,14 @@ export default function PayrollPage() {
           </p>
         )}
       </div>
+
+      {section === 'leave' && (
+        <div className="flex-1 overflow-y-auto p-4">
+          {companyIdRef.current
+            ? <LeaveBalancesTable companyId={companyIdRef.current} />
+            : <p className="text-[13px] text-text-secondary">Loading…</p>}
+        </div>
+      )}
 
       {section === 'bank' && (
         <div className="flex-1 overflow-y-auto p-4">

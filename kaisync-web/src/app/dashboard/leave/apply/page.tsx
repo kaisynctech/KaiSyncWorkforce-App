@@ -1,5 +1,6 @@
 'use client'
 
+import { balanceKey, loadLeaveBalances, type LeaveBalanceRow } from '@/lib/leave-balances'
 import { Suspense, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -70,14 +71,14 @@ function ApplyLeaveContent() {
     setLoading(false)
   }
 
-  const [hrLeft, setHrLeft] = useState<{ annual: number | null; sick: number | null }>({ annual: null, sick: null })
+  const [hrRows, setHrRows] = useState<Map<string, LeaveBalanceRow>>(new Map())
 
   async function loadEmployee(empId: string) {
     if (!companyId) return
     const supabase = createClient()
     const { data: emp, error: empErr } = await supabase
       .from('employees')
-      .select('name, surname, company_id, paid_leave_balance, sick_leave_balance')
+      .select('name, surname, company_id')
       .eq('id', empId)
       .eq('company_id', companyId)
       .single()
@@ -88,7 +89,7 @@ function ApplyLeaveContent() {
       return
     }
     setEmployeeName(`${emp.name} ${emp.surname}`)
-    setHrLeft({ annual: emp.paid_leave_balance == null ? null : Number(emp.paid_leave_balance), sick: emp.sick_leave_balance == null ? null : Number(emp.sick_leave_balance) })
+    void loadLeaveBalances(supabase, companyId, empId).then(b => setHrRows(b.rows))
     setError(null)
 
     const yearStart = `${new Date().getFullYear()}-01-01`
@@ -155,8 +156,8 @@ function ApplyLeaveContent() {
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
   const annual = getCompanyAnnualDays(leaveType, leaveSettings)
   const used = usedByType[leaveType] ?? 0
-  const hrDays = leaveType === 'Annual Leave' ? hrLeft.annual : leaveType === 'Sick Leave' ? hrLeft.sick : null
-  const remaining = hrDays != null ? hrDays : Math.max(0, annual - used)
+  const hrRow = selectedEmployeeId ? hrRows.get(balanceKey(selectedEmployeeId, leaveType)) : undefined
+  const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)
 
   if (loading) {
     return <div className="p-4 text-text-secondary text-[13px]">Loading…</div>
@@ -207,11 +208,11 @@ function ApplyLeaveContent() {
         <div className="bg-surface-elevated rounded-lg px-3 py-2 text-[13px] flex flex-wrap gap-x-4 gap-y-1">
           <span>
             <span className="text-text-secondary">Annual: </span>
-            <span className="font-semibold text-text-primary">{annual}</span>
+            <span className="font-semibold text-text-primary">{hrRow ? Number(hrRow.annual_days) : annual}</span>
           </span>
           <span>
             <span className="text-text-secondary">Used YTD: </span>
-            <span className="font-semibold text-text-primary">{used}</span>
+            <span className="font-semibold text-text-primary">{hrRow ? Math.round((used + Number(hrRow.used_before)) * 100) / 100 : used}</span>
           </span>
           <span>
             <span className="text-text-secondary">Remaining: </span>
