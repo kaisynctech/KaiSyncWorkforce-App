@@ -33,36 +33,48 @@ export function round2(n: number): number {
   return Math.round(n * 100) / 100
 }
 
-/** HR balances and this year's approved leave, keyed by employee + leave type. */
+/**
+ * HR balances and approved leave in each employee's current leave year (the leave year comes from Leave settings).
+ * Only HR can read this; for others it comes back empty.
+ */
 export async function loadLeaveBalances(
   supabase: SupabaseClient,
   companyId: string,
   employeeId?: string,
-): Promise<{ rows: Map<string, LeaveBalanceRow>; approved: Map<string, number>; error: string | null }> {
-  const yearStart = `${new Date().getFullYear()}-01-01`
-  const yearEnd = `${new Date().getFullYear()}-12-31`
-  let balancesQ = supabase.from('employee_leave_balances' as never)
-    .select('employee_id, leave_type, annual_days, used_before, expires_on')
-    .eq('company_id', companyId)
-  let approvedQ = supabase.from('leave_requests')
-    .select('employee_id, leave_type, total_days')
-    .eq('company_id', companyId)
-    .eq('status', 'approved')
-    .gte('start_date', yearStart)
-    .lte('start_date', yearEnd)
-  if (employeeId) {
-    balancesQ = balancesQ.eq('employee_id', employeeId)
-    approvedQ = approvedQ.eq('employee_id', employeeId)
-  }
-  const [b, a] = await Promise.all([balancesQ.limit(5000), approvedQ.limit(10000)])
+): Promise<{ rows: Map<string, LeaveBalanceRow>; approved: Map<string, number>; years: Map<string, { start: string; end: string }>; error: string | null }> {
+  const { data, error } = await supabase.rpc('hr_leave_summary' as never, { p_company_id: companyId, p_employee_id: employeeId ?? null } as never)
   const rows = new Map<string, LeaveBalanceRow>()
-  for (const r of ((b.data ?? []) as unknown as LeaveBalanceRow[])) rows.set(balanceKey(r.employee_id, r.leave_type), r)
   const approved = new Map<string, number>()
-  for (const r of ((a.data ?? []) as { employee_id: string; leave_type: string; total_days: number | null }[])) {
+  const years = new Map<string, { start: string; end: string }>()
+  type R = { employee_id: string; leave_type: string; approved: number; annual_days: number | null; used_before: number; expires_on: string | null; has_row: boolean; year_start: string; year_end: string }
+  for (const r of ((data ?? []) as unknown as R[])) {
     const k = balanceKey(r.employee_id, r.leave_type)
-    approved.set(k, round2((approved.get(k) ?? 0) + Number(r.total_days ?? 0)))
+    if (r.has_row) rows.set(k, { employee_id: r.employee_id, leave_type: r.leave_type, annual_days: Number(r.annual_days ?? 0), used_before: Number(r.used_before ?? 0), expires_on: r.expires_on })
+    if (Number(r.approved) > 0) approved.set(k, round2(Number(r.approved)))
+    years.set(r.employee_id, { start: r.year_start, end: r.year_end })
   }
-  return { rows, approved, error: b.error?.message ?? a.error?.message ?? null }
+  return { rows, approved, years, error: error?.message ?? null }
+}
+
+/** Import rows from the Excel template in one call. */
+export async function importLeaveBalances(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: { employee_id: string; leave_type: string; annual_days: number; used_before: number; expires_on: string | null }[],
+): Promise<{ count: number } | { error: string }> {
+  const { data, error } = await supabase.rpc('hr_import_leave_balances' as never, { p_company_id: companyId, p_rows: rows } as never)
+  if (error) return { error: error.message }
+  return { count: Number(data ?? 0) }
+}
+
+/** Save leave settings (merged into the company's leave settings). */
+export async function saveLeaveSettingsPatch(
+  supabase: SupabaseClient,
+  companyId: string,
+  patch: Record<string, unknown>,
+): Promise<string | null> {
+  const { error } = await supabase.rpc('hr_save_leave_settings' as never, { p_company_id: companyId, p_patch: patch } as never)
+  return error?.message ?? null
 }
 
 export async function saveLeaveBalance(

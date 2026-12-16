@@ -1,6 +1,7 @@
 'use client'
 
 import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
+import { LeaveSettingsPanel } from '@/components/leave/LeaveSettingsPanel'
 import { balanceKey as lbKey, loadLeaveBalances, type LeaveBalanceRow } from '@/lib/leave-balances'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -115,8 +116,9 @@ export default function LeavePage() {
   const [leaveSettings, setLeaveSettings] = useState<LeaveSettingsMap>({})
   const [seesAll, setSeesAll] = useState(true)
   const [tab, setTab] = useState<Tab>('pending')
-  const [view, setView] = useState<'requests' | 'balances'>('requests')
+  const [view, setView] = useState<'requests' | 'balances' | 'settings'>('requests')
   const [balanceRows, setBalanceRows] = useState<Map<string, LeaveBalanceRow>>(new Map())
+  const [yearApproved, setYearApproved] = useState<Map<string, number> | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -174,7 +176,7 @@ export default function LeavePage() {
     setScopeIds(ids)
     setSeesAll(scopeRes.seesAll || viewerSeesAllCompany(scopeRes.viewer.access_level))
     if (settingsRes.ok) setLeaveSettings(settingsRes.data)
-    void loadLeaveBalances(supabase, member.companyId).then(b => setBalanceRows(b.rows))
+    void loadLeaveBalances(supabase, member.companyId).then(b => { setBalanceRows(b.rows); if (!b.error) setYearApproved(b.approved) })
 
     const inScope = (employeeId: string) => !ids || ids.has(employeeId)
     setRequests(((reqsRes.data ?? []) as LeaveRequest[]).filter(r => inScope(r.employee_id)))
@@ -373,10 +375,10 @@ export default function LeavePage() {
 
       {seesAll && companyId && (
         <div className="shrink-0 flex gap-1 px-4 pt-3">
-          {(['requests', 'balances'] as const).map(v => (
+          {(['requests', 'balances', 'settings'] as const).map(v => (
             <button key={v} type="button" onClick={() => setView(v)}
               className={`h-8 px-4 rounded text-[13px] font-medium ${view === v ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary border border-divider bg-surface'}`}>
-              {v === 'requests' ? 'Requests' : 'Leave balances'}
+              {v === 'requests' ? 'Requests' : v === 'balances' ? 'Leave balances' : 'Settings'}
             </button>
           ))}
         </div>
@@ -388,7 +390,13 @@ export default function LeavePage() {
         </div>
       )}
 
-      <div className={`flex-1 overflow-y-auto p-4 space-y-3 ${view === 'balances' && seesAll && companyId ? 'hidden' : ''}`}>
+      {view === 'settings' && seesAll && companyId && (
+        <div className="flex-1 overflow-y-auto p-4">
+          <LeaveSettingsPanel companyId={companyId} />
+        </div>
+      )}
+
+      <div className={`flex-1 overflow-y-auto p-4 space-y-3 ${view !== 'requests' && seesAll && companyId ? 'hidden' : ''}`}>
         {!loading && onLeaveToday.length > 0 && (
           <div className="bg-surface border border-divider rounded-lg overflow-hidden">
             <button
@@ -581,7 +589,7 @@ export default function LeavePage() {
                         const badge = STATUS_BADGES[req.status] ?? STATUS_BADGES.cancelled
                         const empName = emp ? `${emp.name} ${emp.surname}` : 'Unknown'
                         const balanceKey = `${req.employee_id}:${req.leave_type}`
-                        const used = usedByKey[balanceKey] ?? 0
+                        const used = yearApproved ? (yearApproved.get(lbKey(req.employee_id, req.leave_type)) ?? 0) : (usedByKey[balanceKey] ?? 0)
                         const annual = getCompanyAnnualDays(req.leave_type, leaveSettings)
                         const hrRow = balanceRows.get(lbKey(req.employee_id, req.leave_type))
                         const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)
@@ -660,7 +668,7 @@ export default function LeavePage() {
                       const badge = STATUS_BADGES[req.status] ?? STATUS_BADGES.cancelled
                       const empName = emp ? `${emp.name} ${emp.surname}` : 'Unknown'
                       const balanceKey = `${req.employee_id}:${req.leave_type}`
-                      const used = usedByKey[balanceKey] ?? 0
+                      const used = yearApproved ? (yearApproved.get(lbKey(req.employee_id, req.leave_type)) ?? 0) : (usedByKey[balanceKey] ?? 0)
                       const annual = getCompanyAnnualDays(req.leave_type, leaveSettings)
                       const hrRow = balanceRows.get(lbKey(req.employee_id, req.leave_type))
                       const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)

@@ -218,7 +218,22 @@ export function resolveLeaveTypeOptions(
     color: '#0F766E',
     icon: 'event_available',
   }))
-  return [...builtIn, ...custom]
+  const off = readDisabledLeaveTypes(settings)
+  return [...builtIn, ...custom].filter(t => !off.has(t.key.toLowerCase()))
+}
+
+/** Leave types HR switched off in Leave settings (lower case). */
+export function readDisabledLeaveTypes(settings?: LeaveSettingsMap | null): Set<string> {
+  const raw = settings?.disabled_leave_types
+  return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').map(x => x.toLowerCase()) : [])
+}
+
+export type LeaveYearMode = 'calendar' | 'company' | 'employee'
+
+export function readLeaveYear(settings?: LeaveSettingsMap | null): { mode: LeaveYearMode; start: string } {
+  const mode = settings?.leave_year_mode
+  const start = typeof settings?.leave_year_start === 'string' && /^\d{2}-\d{2}$/.test(settings.leave_year_start) ? settings.leave_year_start : '01-01'
+  return { mode: mode === 'company' || mode === 'employee' ? mode : 'calendar', start }
 }
 
 type LeaveBalanceRequest = {

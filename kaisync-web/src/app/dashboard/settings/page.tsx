@@ -1767,6 +1767,7 @@ export default function SettingsPage() {
           <Section title="Leave Policies" icon="event_available">
             <div className="flex flex-col">
               <p className="text-[12px] text-text-secondary pb-2">
+                Leave year, leave types and the Excel import are now under Leave → Settings.{' '}
                 Annual entitlements for this company. Leave balances and leave applications use these days. A company stays on the statutory default until the owner saves a change. Restore defaults fills the standard types only. Additional policies stay until you remove them and save.
               </p>
               {leaveEntitlementFields().map(field => (

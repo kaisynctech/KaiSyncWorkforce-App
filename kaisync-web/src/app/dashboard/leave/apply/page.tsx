@@ -72,6 +72,7 @@ function ApplyLeaveContent() {
   }
 
   const [hrRows, setHrRows] = useState<Map<string, LeaveBalanceRow>>(new Map())
+  const [hrApproved, setHrApproved] = useState<Map<string, number> | null>(null)
 
   async function loadEmployee(empId: string) {
     if (!companyId) return
@@ -89,7 +90,7 @@ function ApplyLeaveContent() {
       return
     }
     setEmployeeName(`${emp.name} ${emp.surname}`)
-    void loadLeaveBalances(supabase, companyId, empId).then(b => setHrRows(b.rows))
+    void loadLeaveBalances(supabase, companyId, empId).then(b => { setHrRows(b.rows); if (!b.error) setHrApproved(b.approved) })
     setError(null)
 
     const yearStart = `${new Date().getFullYear()}-01-01`
@@ -155,7 +156,7 @@ function ApplyLeaveContent() {
   const totalDays = startDate && endDate ? calcLeaveTotalDays(startDate, endDate) : 0
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
   const annual = getCompanyAnnualDays(leaveType, leaveSettings)
-  const used = usedByType[leaveType] ?? 0
+  const used = hrApproved && selectedEmployeeId ? (hrApproved.get(balanceKey(selectedEmployeeId, leaveType)) ?? 0) : (usedByType[leaveType] ?? 0)
   const hrRow = selectedEmployeeId ? hrRows.get(balanceKey(selectedEmployeeId, leaveType)) : undefined
   const remaining = hrRow ? Math.round((Number(hrRow.annual_days) - Number(hrRow.used_before) - used) * 100) / 100 : Math.max(0, annual - used)
 
