@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { createClient } from '@/lib/supabase/client'
+import { useDashboardCompany } from '@/components/DashboardCompanyContext'
 import { LEAVE_TYPES } from '@/lib/leave-policy'
 import {
   CUSTOM_LEAVE_TYPE_LIMIT, leaveEntitlementFields, leavePolicyNameError, loadLeaveSettings, normalizeLeavePolicyName,
@@ -66,7 +67,9 @@ function cellNum(v: unknown): number | null | 'bad' {
   return Number.isFinite(n) && n >= 0 && n <= 366 ? round2(n) : 'bad'
 }
 
-export function LeaveSettingsPanel({ companyId, companyName }: { companyId: string; companyName?: string }) {
+export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { companyId: string; companyName?: string }) {
+  const dash = useDashboardCompany()
+  const companyName = nameProp ?? dash?.company?.name ?? undefined
   const [settings, setSettings] = useState<LeaveSettingsMap>({})
   const [loading, setLoading] = useState(true)
   const [mode, setMode] = useState<LeaveYearMode>('calendar')
