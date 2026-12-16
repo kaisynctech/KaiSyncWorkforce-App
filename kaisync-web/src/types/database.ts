@@ -38,6 +38,12 @@ export interface Employee {
   paid_leave_balance?: number | null
   /** Typed sick time off days. Null uses the calculated sick balance. */
   sick_leave_balance?: number | null
+  /** Date the annual leave days left expire (set by HR). */
+  paid_leave_expires_on?: string | null
+  /** When HR last set the annual days left; approved leave after this is taken off. */
+  paid_leave_set_at?: string | null
+  /** When HR last set the sick days left. */
+  sick_leave_set_at?: string | null
   monthly_salary: number | null
   daily_rate: number | null
   /** @deprecated live column is paye_rate_percent */

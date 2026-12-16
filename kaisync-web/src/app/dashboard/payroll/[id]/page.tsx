@@ -21,6 +21,7 @@ import {
   type PayslipExtraLine,
 } from '@/lib/payslip-extra-lines'
 import { downloadPayslipTemplatePdf, imageUrlToDataUrl } from '@/lib/payslip-pdf'
+import { setEmployeeLeaveLeft } from '@/lib/leave-left'
 import { emailPayslip, payslipEmailSummary } from '@/lib/payroll/payslip-email'
 import { PayslipEmailNotice, type PayslipEmailSummary } from '@/components/payroll/PayslipEmailNotice'
 import { companyLetterhead } from '@/lib/letterhead'
@@ -409,6 +410,8 @@ export default function PayslipDetailPage() {
   const [hourlyRateText, setHourlyRateText] = useState('0.00')
   const [overtimeRateText, setOvertimeRateText] = useState('0.00')
   const [paidLeaveText, setPaidLeaveText] = useState('')
+  const [paidLeaveExpires, setPaidLeaveExpires] = useState('')
+  const paidLeaveExpiresSaved = useRef('')
   const [sickLeaveText, setSickLeaveText] = useState('')
   const overtimeRateSaved = useRef<number | null>(null)
   const paidLeaveSaved = useRef<number | null>(null)
@@ -686,7 +689,7 @@ export default function PayslipDetailPage() {
     const [{ data: person, error: personErr }, { data: company, error: companyErr }] = await Promise.all([
       supabase
         .from('employees')
-        .select('name, surname, email, monthly_salary, hourly_rate, daily_rate, daily_hours, work_days_weekly, uif_fixed_amount, uif_rate_percent, uif_exempt, employment_date, termination_date, date_of_birth, pay_full_monthly_salary, bank_name, bank_branch_code, bank_account, account_type, employee_number, id_number, tax_number, overtime_rate, overtime_hourly_rate, paid_leave_balance, sick_leave_balance, address, medical_aid_deduction, medical_aid_dependants, pension_deduction, union_deduction')
+        .select('name, surname, email, monthly_salary, hourly_rate, daily_rate, daily_hours, work_days_weekly, uif_fixed_amount, uif_rate_percent, uif_exempt, employment_date, termination_date, date_of_birth, pay_full_monthly_salary, bank_name, bank_branch_code, bank_account, account_type, employee_number, id_number, tax_number, overtime_rate, overtime_hourly_rate, paid_leave_balance, sick_leave_balance, paid_leave_expires_on, address, medical_aid_deduction, medical_aid_dependants, pension_deduction, union_deduction')
         .eq('id', p.employee_id)
         .eq('company_id', p.company_id)
         .maybeSingle(),
@@ -710,7 +713,10 @@ export default function PayslipDetailPage() {
         overtime_hourly_rate?: number | null
         paid_leave_balance?: number | null
         sick_leave_balance?: number | null
+        paid_leave_expires_on?: string | null
       }
+      setPaidLeaveExpires(row.paid_leave_expires_on ?? '')
+      paidLeaveExpiresSaved.current = row.paid_leave_expires_on ?? ''
       const monthly = Number(row.monthly_salary) || 0
       const uifFixed = Number(row.uif_fixed_amount) || 0
       const slipUif = (p.deductions_breakdown ?? []).find(line => line.label.trim().toLowerCase() === 'uif')?.amount ?? 0
@@ -1005,9 +1011,10 @@ export default function PayslipDetailPage() {
     const previous = which === 'paid' ? paidLeaveSaved.current : sickLeaveSaved.current
     if (value == null && previous == null) return
     if (value != null && previous != null && Math.abs(value - previous) < 0.005) return
-    const column = which === 'paid' ? 'paid_leave_balance' : 'sick_leave_balance'
-    const saved = await saveEmployee({ [column]: value })
-    if (!saved) return
+    if (!payment) return
+    setErrorMsg(null)
+    const res = await setEmployeeLeaveLeft(createClient(), payment.employee_id, which === 'paid' ? 'annual' : 'sick', value, paidLeaveExpires || null)
+    if (!res.ok) { setErrorMsg(res.message); return }
     const text = value == null ? '' : String(value)
     if (which === 'paid') {
       paidLeaveSaved.current = value
@@ -1018,6 +1025,18 @@ export default function PayslipDetailPage() {
       sickLeaveShown.current = text
       setSickLeaveText(text)
     }
+  }
+
+  async function saveLeaveExpiry(next: string) {
+    if (!payment || next === paidLeaveExpiresSaved.current) return
+    setErrorMsg(null)
+    // The expiry belongs to the annual days left, so save both together.
+    const days = paidLeaveText.trim() === '' ? null : moneyValue(paidLeaveText)
+    const res = await setEmployeeLeaveLeft(createClient(), payment.employee_id, 'annual', days, next || null)
+    if (!res.ok) { setErrorMsg(res.message); return }
+    paidLeaveExpiresSaved.current = next
+    paidLeaveSaved.current = days
+    paidLeaveShown.current = days == null ? '' : String(days)
   }
 
   async function saveBank(next: { name: string; branch: string; account: string }) {
@@ -1244,6 +1263,7 @@ export default function PayslipDetailPage() {
       bankAccount,
       paidTimeOff: paid,
       sickTimeOff: sick,
+      paidTimeOffExpires: paidLeaveExpires || null,
       employerCosts: { uif: employerUifNow, sdl: employerSdlNow },
     })
   }
@@ -2050,6 +2070,14 @@ export default function PayslipDetailPage() {
                 <td className="px-3">{bankField(bankAccount, setBankAccount, 'account')}</td>
                 <td className="px-4 text-[13px] border-l border-divider">Total time off balance</td>
                 <td className="px-4 text-right text-[13px] whitespace-nowrap">{totalTimeOff ?? '—'}</td>
+              </tr>
+              <tr className="h-9 border-t border-divider">
+                <td className="px-4 text-[13px]" />
+                <td />
+                <td className="px-4 text-[13px] border-l border-divider">Paid time off expires</td>
+                <td className="px-3">
+                  <input type="date" value={paidLeaveExpires} onChange={e => setPaidLeaveExpires(e.target.value)} onBlur={e => { void saveLeaveExpiry(e.target.value) }} className={`${slipFieldQuiet} text-right`} />
+                </td>
               </tr>
             </tbody>
           </table>

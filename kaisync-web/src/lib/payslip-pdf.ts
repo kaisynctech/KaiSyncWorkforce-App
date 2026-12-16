@@ -233,6 +233,8 @@ export type PayslipTemplatePdfInput = {
   bankAccount?: string | null
   paidTimeOff?: number | null
   sickTimeOff?: number | null
+  /** ISO date the paid time off expires (shown next to the balance). */
+  paidTimeOffExpires?: string | null
   /** Paid by the employer on top of gross pay (not deducted from the employee). */
   employerCosts?: { uif: number; sdl: number } | null
 }
@@ -414,7 +416,7 @@ export function buildPayslipTemplatePdf(input: PayslipTemplatePdfInput): { doc: 
   y += 12
   doc.setFont('helvetica', 'normal')
   const foot: [string, string, string, string][] = [
-    ['Bank Name', input.bankName || '—', 'Paid time off', input.paidTimeOff == null ? '—' : String(input.paidTimeOff)],
+    ['Bank Name', input.bankName || '—', input.paidTimeOffExpires ? `Paid time off (expires ${input.paidTimeOffExpires.split('-').reverse().join('-')})` : 'Paid time off', input.paidTimeOff == null ? '—' : String(input.paidTimeOff)],
     ['Branch Code', input.bankBranch || '—', 'Sick time off', input.sickTimeOff == null ? '—' : String(input.sickTimeOff)],
     ['Account Number', input.bankAccount || '—', 'Total time off', totalLeave == null ? '—' : String(totalLeave)],
   ]

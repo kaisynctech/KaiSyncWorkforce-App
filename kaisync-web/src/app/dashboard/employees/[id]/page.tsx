@@ -13,6 +13,7 @@ import { EntityTabs } from '@/components/ui/EntityTabs'
 import { labelEmploymentType } from '@/lib/employee-taxonomy'
 import { getCompanyAnnualDays, loadLeaveSettings, readCustomLeaveTypes, type LeaveSettingsMap } from '@/lib/leave-settings'
 import { LEAVE_TYPES } from '@/lib/leave-policy'
+import { leaveExpiryLabel, setEmployeeLeaveLeft } from '@/lib/leave-left'
 import { listExtraBranchIds } from '@/lib/employee-branches'
 import { getEmployee } from '@/lib/employees'
 import EditEmployeePage from './edit/page'
@@ -672,6 +673,8 @@ export default function EmployeeDetailPage() {
             leaveRequests={leaveRequests}
             employeeId={employee.id}
             leaveSettings={leaveSettings}
+            employee={employee}
+            onEmployeeChange={next => setEmployee(current => (current ? { ...current, ...next } : current))}
           />
         )}
         {tab === 'forms' && myCompanyId && (
@@ -871,6 +874,7 @@ function EmployeePayslips({ employee }: { employee: Employee }) {
       bankBranch: employee.bank_branch_code,
       bankAccount: employee.bank_account,
       paidTimeOff: employee.paid_leave_balance ?? null,
+      paidTimeOffExpires: employee.paid_leave_expires_on ?? null,
       sickTimeOff: employee.sick_leave_balance ?? null,
     })
   }
@@ -914,14 +918,101 @@ const LEAVE_STATUS_BADGES: Record<string, { label: string; cls: string }> = {
   cancelled: { label: 'Cancelled', cls: 'bg-background text-text-disabled' },
 }
 
+function LeaveLeftEditor({
+  employee,
+  onSaved,
+}: {
+  employee: Employee
+  onSaved: (next: Partial<Employee>) => void
+}) {
+  const text = (n: number | null | undefined) => (n == null ? '' : String(Number(n)))
+  const [annual, setAnnual] = useState(text(employee.paid_leave_balance))
+  const [expires, setExpires] = useState(employee.paid_leave_expires_on ?? '')
+  const [sick, setSick] = useState(text(employee.sick_leave_balance))
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const dirty = annual !== text(employee.paid_leave_balance)
+    || expires !== (employee.paid_leave_expires_on ?? '')
+    || sick !== text(employee.sick_leave_balance)
+
+  function parse(v: string): number | null | 'bad' {
+    const t = v.trim()
+    if (t === '') return null
+    const n = Number(t)
+    return Number.isFinite(n) && n >= 0 && n <= 366 ? Math.round(n * 2) / 2 : 'bad'
+  }
+
+  async function save() {
+    const a = parse(annual)
+    const s = parse(sick)
+    if (a === 'bad' || s === 'bad') { setMsg({ ok: false, text: 'Days left must be a number from 0 to 366.' }); return }
+    setSaving(true)
+    setMsg(null)
+    const supabase = createClient()
+    const annualChanged = annual !== text(employee.paid_leave_balance) || expires !== (employee.paid_leave_expires_on ?? '')
+    const sickChanged = sick !== text(employee.sick_leave_balance)
+    const now = new Date().toISOString()
+    const next: Partial<Employee> = {}
+    if (annualChanged) {
+      const res = await setEmployeeLeaveLeft(supabase, employee.id, 'annual', a, expires || null)
+      if (!res.ok) { setSaving(false); setMsg({ ok: false, text: res.message }); return }
+      Object.assign(next, { paid_leave_balance: a, paid_leave_expires_on: expires || null, paid_leave_set_at: a == null ? null : now })
+    }
+    if (sickChanged) {
+      const res = await setEmployeeLeaveLeft(supabase, employee.id, 'sick', s)
+      if (!res.ok) { setSaving(false); setMsg({ ok: false, text: res.message }); return }
+      Object.assign(next, { sick_leave_balance: s, sick_leave_set_at: s == null ? null : now })
+    }
+    setSaving(false)
+    onSaved(next)
+    setMsg({ ok: true, text: 'Saved. Approved leave from now on is taken off these days.' })
+  }
+
+  const field = 'h-8 w-full bg-surface border border-border rounded-sm px-2 text-[13px] text-text-primary outline-none focus:border-primary'
+  return (
+    <div className="bg-surface border border-divider rounded-lg overflow-hidden">
+      <p className="px-4 py-2.5 text-[12px] font-semibold text-text-secondary border-b border-divider uppercase tracking-wide">
+        Days left (set by HR)
+      </p>
+      <div className="p-4 grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_auto] gap-3 items-end">
+        <label className="block">
+          <span className="text-[12px] text-text-secondary">Annual leave days left</span>
+          <input type="number" min="0" max="366" step="0.5" value={annual} onChange={e => setAnnual(e.target.value)} placeholder="Calculated" className={field} />
+        </label>
+        <label className="block">
+          <span className="text-[12px] text-text-secondary">Annual leave expires on</span>
+          <input type="date" value={expires} onChange={e => setExpires(e.target.value)} className={field} />
+        </label>
+        <label className="block">
+          <span className="text-[12px] text-text-secondary">Sick leave days left</span>
+          <input type="number" min="0" max="366" step="0.5" value={sick} onChange={e => setSick(e.target.value)} placeholder="Calculated" className={field} />
+        </label>
+        <button type="button" onClick={() => { void save() }} disabled={!dirty || saving}
+          className="h-8 px-4 rounded-sm bg-primary text-white text-[13px] font-medium hover:bg-primary-dark disabled:opacity-50">
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+      <p className="px-4 pb-3 -mt-1 text-[12px] text-text-secondary">
+        Leave empty to use the calculated balance. Once set, approved leave is taken off automatically. The same figures show on the payslip.
+      </p>
+      {msg && <p className={`px-4 pb-3 text-[12px] ${msg.ok ? 'text-success' : 'text-error'}`}>{msg.text}</p>}
+    </div>
+  )
+}
+
 function LeaveTab({
   leaveRequests,
   employeeId,
   leaveSettings,
+  employee,
+  onEmployeeChange,
 }: {
   leaveRequests: LeaveRequest[]
   employeeId: string
   leaveSettings: LeaveSettingsMap
+  employee: Employee
+  onEmployeeChange: (next: Partial<Employee>) => void
 }) {
   const yearStart = `${new Date().getFullYear()}-01-01`
 
@@ -954,6 +1045,8 @@ function LeaveTab({
         </Link>
       </div>
 
+      <LeaveLeftEditor key={`${employee.paid_leave_set_at ?? ''}|${employee.sick_leave_set_at ?? ''}|${employee.paid_leave_expires_on ?? ''}`} employee={employee} onSaved={onEmployeeChange} />
+
       {/* Balance summary */}
       <div className="bg-surface border border-divider rounded-lg overflow-hidden">
         <p className="px-4 py-2.5 text-[12px] font-semibold text-text-secondary border-b border-divider uppercase tracking-wide">
@@ -973,7 +1066,8 @@ function LeaveTab({
               {balanceTypes.map(lt => {
                 const annual = getCompanyAnnualDays(lt, leaveSettings)
                 const used = byType[lt] ?? 0
-                const remaining = Math.max(0, annual - used)
+                const hrLeft = lt === 'Annual Leave' ? employee.paid_leave_balance : lt === 'Sick Leave' ? employee.sick_leave_balance : null
+                const remaining = hrLeft != null ? Number(hrLeft) : Math.max(0, annual - used)
                 return (
                   <tr key={lt} className="border-b border-divider last:border-0">
                     <td className="px-4 py-2.5 font-medium text-text-primary">{lt}</td>
@@ -985,6 +1079,7 @@ function LeaveTab({
                       }>
                         {remaining}
                       </span>
+                      {hrLeft != null && <span className="block text-[11px] font-normal text-text-secondary">set by HR{lt === 'Annual Leave' && leaveExpiryLabel(employee.paid_leave_expires_on) ? ` · expires ${leaveExpiryLabel(employee.paid_leave_expires_on)}` : ''}</span>}
                     </td>
                   </tr>
                 )
