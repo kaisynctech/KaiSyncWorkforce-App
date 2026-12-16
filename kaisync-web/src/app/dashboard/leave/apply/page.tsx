@@ -70,12 +70,14 @@ function ApplyLeaveContent() {
     setLoading(false)
   }
 
+  const [hrLeft, setHrLeft] = useState<{ annual: number | null; sick: number | null }>({ annual: null, sick: null })
+
   async function loadEmployee(empId: string) {
     if (!companyId) return
     const supabase = createClient()
     const { data: emp, error: empErr } = await supabase
       .from('employees')
-      .select('name, surname, company_id')
+      .select('name, surname, company_id, paid_leave_balance, sick_leave_balance')
       .eq('id', empId)
       .eq('company_id', companyId)
       .single()
@@ -86,6 +88,7 @@ function ApplyLeaveContent() {
       return
     }
     setEmployeeName(`${emp.name} ${emp.surname}`)
+    setHrLeft({ annual: emp.paid_leave_balance == null ? null : Number(emp.paid_leave_balance), sick: emp.sick_leave_balance == null ? null : Number(emp.sick_leave_balance) })
     setError(null)
 
     const yearStart = `${new Date().getFullYear()}-01-01`
@@ -152,7 +155,8 @@ function ApplyLeaveContent() {
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
   const annual = getCompanyAnnualDays(leaveType, leaveSettings)
   const used = usedByType[leaveType] ?? 0
-  const remaining = Math.max(0, annual - used)
+  const hrDays = leaveType === 'Annual Leave' ? hrLeft.annual : leaveType === 'Sick Leave' ? hrLeft.sick : null
+  const remaining = hrDays != null ? hrDays : Math.max(0, annual - used)
 
   if (loading) {
     return <div className="p-4 text-text-secondary text-[13px]">Loading…</div>

@@ -1031,6 +1031,8 @@ function LeaveTab({
   const balanceTypes = Array.from(new Set([
     ...(leaveTypes.length > 0 ? leaveTypes : LEAVE_TYPES.slice(0, 4).map(t => t.key)),
     ...customNames,
+    ...(employee.paid_leave_balance != null ? ['Annual Leave'] : []),
+    ...(employee.sick_leave_balance != null ? ['Sick Leave'] : []),
   ]))
 
   return (

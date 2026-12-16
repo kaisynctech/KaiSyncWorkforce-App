@@ -150,7 +150,7 @@ export default function LeavePage() {
       loadLeaveSettings(supabase, member.companyId),
       supabase
         .from('leave_requests')
-        .select('*, employees(name, surname, employee_number)')
+        .select('*, employees(name, surname, employee_number, paid_leave_balance, sick_leave_balance)')
         .eq('company_id', member.companyId)
         .order('created_at', { ascending: false }),
       supabase
@@ -553,13 +553,16 @@ export default function LeavePage() {
                           name: string
                           surname: string
                           employee_number: string | null
+                          paid_leave_balance?: number | null
+                          sick_leave_balance?: number | null
                         } | undefined
                         const badge = STATUS_BADGES[req.status] ?? STATUS_BADGES.cancelled
                         const empName = emp ? `${emp.name} ${emp.surname}` : 'Unknown'
                         const balanceKey = `${req.employee_id}:${req.leave_type}`
                         const used = usedByKey[balanceKey] ?? 0
                         const annual = getCompanyAnnualDays(req.leave_type, leaveSettings)
-                        const remaining = Math.max(0, annual - used)
+                        const hrLeft = req.leave_type === 'Annual Leave' ? emp?.paid_leave_balance : req.leave_type === 'Sick Leave' ? emp?.sick_leave_balance : null
+                        const remaining = hrLeft != null ? Number(hrLeft) : Math.max(0, annual - used)
 
                         return (
                           <tr key={req.id} className="border-b border-divider last:border-0 hover:bg-background">
@@ -629,13 +632,16 @@ export default function LeavePage() {
                         name: string
                         surname: string
                         employee_number: string | null
+                        paid_leave_balance?: number | null
+                        sick_leave_balance?: number | null
                       } | undefined
                       const badge = STATUS_BADGES[req.status] ?? STATUS_BADGES.cancelled
                       const empName = emp ? `${emp.name} ${emp.surname}` : 'Unknown'
                       const balanceKey = `${req.employee_id}:${req.leave_type}`
                       const used = usedByKey[balanceKey] ?? 0
                       const annual = getCompanyAnnualDays(req.leave_type, leaveSettings)
-                      const remaining = Math.max(0, annual - used)
+                      const hrLeft = req.leave_type === 'Annual Leave' ? emp?.paid_leave_balance : req.leave_type === 'Sick Leave' ? emp?.sick_leave_balance : null
+                      const remaining = hrLeft != null ? Number(hrLeft) : Math.max(0, annual - used)
                       return (
                         <DataCard key={req.id}>
                           <div className="flex items-start justify-between gap-2">
