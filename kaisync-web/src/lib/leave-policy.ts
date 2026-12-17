@@ -84,25 +84,48 @@ export function saPublicHolidays(year: number): Set<string> {
   return out
 }
 
+/** Holidays from the server (sa_public_holidays): the Public Holidays Act days plus declared days such as election days. */
+export async function loadPublicHolidays(supabase: { rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }> }): Promise<Set<string> | null> {
+  const now = new Date()
+  const from = `${now.getFullYear() - 1}-01-01`
+  const to = `${now.getFullYear() + 2}-12-31`
+  const { data, error } = await supabase.rpc('sa_public_holidays', { p_from: from, p_to: to })
+  if (error || !Array.isArray(data)) return null
+  return new Set((data as { day: string }[]).map(r => String(r.day).slice(0, 10)))
+}
+
+/** Maternity, paternity and parental leave are consecutive calendar days (BCEA). */
+export function isCalendarDayLeave(leaveType: string | null | undefined): boolean {
+  return /(maternity|paternity|parental)/i.test(leaveType ?? '')
+}
+
 /**
- * Leave days between two dates (inclusive), counting only the employee's work days and not South African public holidays.
- * workDaysWeekly comes from the employee profile: 5 = Monday to Friday, 6 = Monday to Saturday, 4 = Monday to Thursday, 7 = every day.
+ * Leave days between two dates (inclusive). Same rule as the server (_leave_request_days), which has the final say:
+ * - maternity / paternity / parental leave: calendar days;
+ * - other leave: only the employee's work days (work days per week: 5 = Mon-Fri, 6 = Mon-Sat, 4 = Mon-Thu, 7 = every day),
+ *   not counting public holidays (from the server; the Act's holidays are calculated here if the server list isn't loaded yet).
  */
-export function calcLeaveTotalDays(start: string, end: string, workDaysWeekly: number = 5): number {
+export function calcLeaveTotalDays(start: string, end: string, workDaysWeekly: number = 5, publicHolidays?: Set<string> | null, leaveType?: string | null): number {
   if (!start || !end) return 1
   const from = new Date(`${start.slice(0, 10)}T00:00:00Z`).getTime()
   const to = new Date(`${end.slice(0, 10)}T00:00:00Z`).getTime()
   if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return 0
+  if (isCalendarDayLeave(leaveType)) return Math.round((to - from) / 86400000) + 1
   const n = Number.isFinite(workDaysWeekly) && workDaysWeekly >= 1 && workDaysWeekly <= 7 ? Math.round(workDaysWeekly) : 5
-  const holidays = new Map<number, Set<string>>()
+  const fallback = new Map<number, Set<string>>()
   let count = 0
   for (let t = from; t <= to; t += 86400000) {
     const dt = new Date(t)
     const wd = dt.getUTCDay()
     if ((wd === 0 ? 7 : wd) > n) continue
-    const y = dt.getUTCFullYear()
-    if (!holidays.has(y)) holidays.set(y, saPublicHolidays(y))
-    if (holidays.get(y)!.has(isoDay(dt))) continue
+    const iso = isoDay(dt)
+    if (publicHolidays) {
+      if (publicHolidays.has(iso)) continue
+    } else {
+      const y = dt.getUTCFullYear()
+      if (!fallback.has(y)) fallback.set(y, saPublicHolidays(y))
+      if (fallback.get(y)!.has(iso)) continue
+    }
     count++
   }
   return count

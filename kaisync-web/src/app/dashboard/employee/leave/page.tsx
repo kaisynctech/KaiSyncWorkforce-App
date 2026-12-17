@@ -9,6 +9,8 @@ import { useEmployeeModuleGate } from '@/lib/employee-module-gate'
 import {
   LEAVE_ATTACHMENT_ACCEPT,
   calcLeaveTotalDays,
+  loadPublicHolidays,
+  isCalendarDayLeave,
   getLeaveIcon,
 } from '@/lib/leave-policy'
 import {
@@ -119,6 +121,13 @@ export default function EmployeeLeavePage() {
   const [formError, setFormError] = useState<string | null>(null)
   type MyBal = { leave_type: string; annual: number; entitled: number; carried: number; carried_expires_on: string | null; used: number; remaining: number; expires_on: string | null }
   const [myLeave, setMyLeave] = useState<{ show: boolean; allow_negative: boolean; min_notice_days: number; work_days_weekly?: number; balances: MyBal[] } | null>(null)
+  const [publicHolidays, setPublicHolidays] = useState<Set<string> | null>(null)
+  useEffect(() => {
+    let alive = true
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    void loadPublicHolidays(createClient() as any).then(h => { if (alive) setPublicHolidays(h) })
+    return () => { alive = false }
+  }, [])
   const [companyId, setCompanyId] = useState<string | null>(null)
   const [empId, setEmpId] = useState<string | null>(null)
   const [removeExistingAttachment, setRemoveExistingAttachment] = useState(false)
@@ -229,12 +238,12 @@ export default function EmployeeLeavePage() {
       setFormError('End date cannot be before start date.')
       return
     }
-    if (calcLeaveTotalDays(startDate, endDate, workDays) === 0) {
+    if (calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType) === 0) {
       setFormError('These dates are not your work days or are public holidays. Choose working days.')
       return
     }
     if (myLeave) {
-      const days = calcLeaveTotalDays(startDate, endDate, workDays)
+      const days = calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType)
       const bal = myLeave.balances.find(b => b.leave_type.toLowerCase() === leaveType.toLowerCase())
       const alreadyCounted = editRequest && editRequest.status === 'approved' && editRequest.leave_type === leaveType ? Number(editRequest.total_days ?? 0) : 0
       if (!myLeave.allow_negative && bal && days > Number(bal.remaining) + alreadyCounted + 0.001) {
@@ -264,7 +273,7 @@ export default function EmployeeLeavePage() {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rpc = (fn: string, args: Record<string, unknown>) => (supabase.rpc as any)(fn, args)
-    const totalDays = calcLeaveTotalDays(startDate, endDate, workDays)
+    const totalDays = calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType)
 
     let error: { message: string } | null = null
 
@@ -655,9 +664,9 @@ export default function EmployeeLeavePage() {
                 <p className="text-[12px] text-text-secondary">
                   Duration:{' '}
                   <span className="font-semibold text-text-primary">
-                    {calcLeaveTotalDays(startDate, endDate, workDays)} working day{calcLeaveTotalDays(startDate, endDate, workDays) !== 1 ? 's' : ''}
+                    {calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType)} {isCalendarDayLeave(leaveType) ? 'day' : 'working day'}{calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType) !== 1 ? 's' : ''}
                   </span>
-                  <span className="text-text-tertiary"> (only your work days count; public holidays not counted)</span>
+                  <span className="text-text-tertiary">{isCalendarDayLeave(leaveType) ? ' (calendar days)' : ' (only your work days count; public holidays not counted)'}</span>
                 </p>
               )}
               <div className="flex flex-col gap-1.5">

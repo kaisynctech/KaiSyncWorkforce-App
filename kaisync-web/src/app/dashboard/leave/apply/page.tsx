@@ -10,7 +10,7 @@ import { EmployeePicker, personLabel, type PickedEmployee } from '@/components/E
 import { SectionCard, FormField, entryClass } from '@/components/SectionCard'
 import { FormSelect } from '@/components/FormSelect'
 import { FormDateInput } from '@/components/FormDateInput'
-import { calcLeaveTotalDays, LEAVE_TYPES } from '@/lib/leave-policy'
+import { calcLeaveTotalDays, isCalendarDayLeave, loadPublicHolidays, LEAVE_TYPES } from '@/lib/leave-policy'
 import {
   getCompanyAnnualDays,
   loadLeaveSettings,
@@ -25,6 +25,13 @@ function ApplyLeaveContent() {
 
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(queryEmployeeId ?? '')
   const [workDays, setWorkDays] = useState(5)
+  const [publicHolidays, setPublicHolidays] = useState<Set<string> | null>(null)
+  useEffect(() => {
+    let alive = true
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    void loadPublicHolidays(createClient() as any).then(h => { if (alive) setPublicHolidays(h) })
+    return () => { alive = false }
+  }, [])
   const [picked, setPicked] = useState<PickedEmployee[]>([])
   const [employeeName, setEmployeeName] = useState('')
   const [companyId, setCompanyId] = useState<string | null>(null)
@@ -124,7 +131,7 @@ function ApplyLeaveContent() {
       setError('End date must be on or after start date.')
       return
     }
-    const totalDays = calcLeaveTotalDays(startDate, endDate, workDays)
+    const totalDays = calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType)
     if (totalDays === 0) {
       setError("These dates are not this employee's work days or are public holidays. Choose working days.")
       return
@@ -158,7 +165,7 @@ function ApplyLeaveContent() {
     )
   }
 
-  const totalDays = startDate && endDate ? calcLeaveTotalDays(startDate, endDate, workDays) : 0
+  const totalDays = startDate && endDate ? calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType) : 0
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
   const annual = getCompanyAnnualDays(leaveType, leaveSettings)
   const hrBal = selectedEmployeeId ? hrBalances?.get(balanceKey(selectedEmployeeId, leaveType)) : undefined
@@ -243,7 +250,7 @@ function ApplyLeaveContent() {
         </div>
 
         <div className="bg-surface-elevated rounded-lg px-3 py-2 text-[13px]">
-          <span className="text-text-secondary">Working days ({workDays}-day week; public holidays not counted): </span>
+          <span className="text-text-secondary">{isCalendarDayLeave(leaveType) ? 'Calendar days: ' : `Working days (${workDays}-day week; public holidays not counted): `}</span>
           <span className="text-primary font-semibold">{totalDays}</span>
           {totalDays > remaining && remaining >= 0 && (
             <span className="block text-[12px] text-amber-700 mt-1">This is more than the {remaining} day(s) left. You can still save it as HR.</span>
