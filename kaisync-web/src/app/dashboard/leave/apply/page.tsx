@@ -122,10 +122,14 @@ function ApplyLeaveContent() {
       setError('End date must be on or after start date.')
       return
     }
+    const totalDays = calcLeaveTotalDays(startDate, endDate)
+    if (totalDays === 0) {
+      setError('These dates are only weekends or public holidays. Choose working days.')
+      return
+    }
     setIsBusy(true)
     setError(null)
     const supabase = createClient()
-    const totalDays = calcLeaveTotalDays(startDate, endDate)
 
     const { error: insertErr } = await supabase.from('leave_requests').insert({
       company_id: companyId,
@@ -237,7 +241,7 @@ function ApplyLeaveContent() {
         </div>
 
         <div className="bg-surface-elevated rounded-lg px-3 py-2 text-[13px]">
-          <span className="text-text-secondary">Total days: </span>
+          <span className="text-text-secondary">Working days (weekends and public holidays not counted): </span>
           <span className="text-primary font-semibold">{totalDays}</span>
           {totalDays > remaining && remaining >= 0 && (
             <span className="block text-[12px] text-amber-700 mt-1">This is more than the {remaining} day(s) left. You can still save it as HR.</span>

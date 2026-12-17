@@ -229,6 +229,10 @@ export default function EmployeeLeavePage() {
       setFormError('End date cannot be before start date.')
       return
     }
+    if (calcLeaveTotalDays(startDate, endDate) === 0) {
+      setFormError('These dates are only weekends or public holidays. Choose working days.')
+      return
+    }
     if (myLeave) {
       const days = calcLeaveTotalDays(startDate, endDate)
       const bal = myLeave.balances.find(b => b.leave_type.toLowerCase() === leaveType.toLowerCase())
@@ -333,10 +337,10 @@ export default function EmployeeLeavePage() {
 
   const calcSummary = summarizeCompanyLeave(requests, leaveSettings)
   // Use the balances from Leave settings when the company shows them; hide balances when it doesn't.
-  const summary = myLeave && !myLeave.show ? [] : myLeave ? calcSummary.map(s => {
+  const summary = (myLeave && !myLeave.show ? [] : myLeave ? calcSummary.map(s => {
     const b = myLeave.balances.find(x => x.leave_type.toLowerCase() === s.leave_type.toLowerCase())
     return b ? { ...s, annual_days: Number(b.entitled) + Number(b.carried), days_approved: Number(b.used), days_remaining: Number(b.remaining) } : s
-  }) : calcSummary
+  }) : calcSummary).filter(s => s.leave_type.toLowerCase() !== 'unpaid leave')
   const filteredBalances = summary.filter(s => matchText(s.leave_type, balanceTypeFilter))
   const hasBalanceFilters = !!balanceTypeFilter
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
@@ -650,8 +654,9 @@ export default function EmployeeLeavePage() {
                 <p className="text-[12px] text-text-secondary">
                   Duration:{' '}
                   <span className="font-semibold text-text-primary">
-                    {calcLeaveTotalDays(startDate, endDate)} day{calcLeaveTotalDays(startDate, endDate) !== 1 ? 's' : ''}
+                    {calcLeaveTotalDays(startDate, endDate)} working day{calcLeaveTotalDays(startDate, endDate) !== 1 ? 's' : ''}
                   </span>
+                  <span className="text-text-tertiary"> (weekends and public holidays not counted)</span>
                 </p>
               )}
               <div className="flex flex-col gap-1.5">

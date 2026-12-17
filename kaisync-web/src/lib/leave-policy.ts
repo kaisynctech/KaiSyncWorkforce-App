@@ -59,12 +59,49 @@ export function computeLeaveSummary(requests: LeaveRequestLike[]): LeaveSummary[
   }).filter((s) => s.days_approved > 0 || s.days_pending > 0 || s.annual_days > 0)
 }
 
+function isoDay(d: Date): string {
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+}
+
+/** South African public holidays for a year (a holiday on a Sunday moves to the Monday). */
+export function saPublicHolidays(year: number): Set<string> {
+  // Easter Sunday (Anonymous Gregorian algorithm)
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3)
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451)
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1
+  const easter = Date.UTC(year, month - 1, day)
+  const out = new Set<string>()
+  const fixed: [number, number][] = [[1, 1], [3, 21], [4, 27], [5, 1], [6, 16], [8, 9], [9, 24], [12, 16], [12, 25], [12, 26]]
+  for (const [mo, dd] of fixed) {
+    const dt = new Date(Date.UTC(year, mo - 1, dd))
+    out.add(isoDay(dt))
+    if (dt.getUTCDay() === 0) out.add(isoDay(new Date(dt.getTime() + 86400000)))
+  }
+  out.add(isoDay(new Date(easter - 2 * 86400000))) // Good Friday
+  out.add(isoDay(new Date(easter + 86400000)))     // Family Day
+  return out
+}
+
+/** Leave days between two dates (inclusive): Monday to Friday, not counting South African public holidays. */
 export function calcLeaveTotalDays(start: string, end: string): number {
   if (!start || !end) return 1
-  return Math.max(
-    1,
-    Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1,
-  )
+  const from = new Date(`${start.slice(0, 10)}T00:00:00Z`).getTime()
+  const to = new Date(`${end.slice(0, 10)}T00:00:00Z`).getTime()
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return 0
+  const holidays = new Map<number, Set<string>>()
+  let count = 0
+  for (let t = from; t <= to; t += 86400000) {
+    const dt = new Date(t)
+    const wd = dt.getUTCDay()
+    if (wd === 0 || wd === 6) continue
+    const y = dt.getUTCFullYear()
+    if (!holidays.has(y)) holidays.set(y, saPublicHolidays(y))
+    if (holidays.get(y)!.has(isoDay(dt))) continue
+    count++
+  }
+  return count
 }
 
 /** Leave attachment accept list */
