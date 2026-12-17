@@ -79,7 +79,6 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
   const [newType, setNewType] = useState('')
   const [accrual, setAccrual] = useState<'upfront' | 'monthly'>('upfront')
   const [allowNegative, setAllowNegative] = useState(false)
-  const [minNotice, setMinNotice] = useState('0')
   const [showBalances, setShowBalances] = useState(true)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -102,7 +101,6 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     const ruleOf = (k: string) => ({ carry: rules[k]?.carry_max != null ? String(rules[k]!.carry_max) : '', months: rules[k]?.carry_expire_months != null ? String(rules[k]!.carry_expire_months) : '' })
     setAccrual(s.accrual_mode === 'monthly' ? 'monthly' : 'upfront')
     setAllowNegative(s.allow_negative === true)
-    setMinNotice(typeof s.min_notice_days === 'number' || typeof s.min_notice_days === 'string' ? String(s.min_notice_days) : '0')
     setShowBalances(s.show_balances_to_employees !== false)
     const builtIn = leaveEntitlementFields().map(f => {
       const opt = resolveLeaveTypeOptions({ ...s, disabled_leave_types: [] }).find(o => o.key === f.leaveType)
@@ -138,8 +136,7 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     patch.leave_rules = rules
     patch.accrual_mode = accrual
     patch.allow_negative = allowNegative
-    if (!/^\d+$/.test(minNotice.trim()) || Number(minNotice) > 365) { setMsg({ ok: false, text: 'Notice must be 0 to 365 days.' }); return }
-    patch.min_notice_days = Number(minNotice)
+    patch.min_notice_days = 0
     patch.show_balances_to_employees = showBalances
     setSaving(true)
     const err = await saveLeaveSettingsPatch(createClient(), companyId, patch)
@@ -355,8 +352,6 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
         <div className="px-4 py-2 divide-y divide-divider text-[13px]">
           <label className="flex items-center justify-between gap-3 py-2"><span>Employees may apply for more days than they have left</span>
             <input type="checkbox" checked={allowNegative} onChange={e => setAllowNegative(e.target.checked)} /></label>
-          <label className="flex items-center justify-between gap-3 py-2"><span>Minimum notice for annual leave (days)</span>
-            <input type="number" min="0" max="365" value={minNotice} onChange={e => setMinNotice(e.target.value)} className={`${box} w-20 text-right`} /></label>
           <label className="flex items-center justify-between gap-3 py-2"><span>Show leave balances to employees in the app</span>
             <input type="checkbox" checked={showBalances} onChange={e => setShowBalances(e.target.checked)} /></label>
         </div>

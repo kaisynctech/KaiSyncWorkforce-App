@@ -237,15 +237,6 @@ export default function EmployeeLeavePage() {
         setFormError(`You have ${Number(bal.remaining)} day(s) of ${leaveType} left. Ask HR if you need more.`)
         return
       }
-      if (myLeave.min_notice_days > 0 && leaveType === 'Annual Leave') {
-        const earliest = new Date()
-        earliest.setDate(earliest.getDate() + myLeave.min_notice_days)
-        const earliestIso = `${earliest.getFullYear()}-${String(earliest.getMonth() + 1).padStart(2, '0')}-${String(earliest.getDate()).padStart(2, '0')}`
-        if (startDate < earliestIso) {
-          setFormError(`Annual leave needs ${myLeave.min_notice_days} day(s) notice. The earliest start date is ${earliestIso}.`)
-          return
-        }
-      }
     }
     setSubmitting(true)
     setFormError(null)
