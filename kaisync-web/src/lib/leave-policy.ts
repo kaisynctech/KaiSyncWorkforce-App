@@ -84,18 +84,22 @@ export function saPublicHolidays(year: number): Set<string> {
   return out
 }
 
-/** Leave days between two dates (inclusive): Monday to Friday, not counting South African public holidays. */
-export function calcLeaveTotalDays(start: string, end: string): number {
+/**
+ * Leave days between two dates (inclusive), counting only the employee's work days and not South African public holidays.
+ * workDaysWeekly comes from the employee profile: 5 = Monday to Friday, 6 = Monday to Saturday, 4 = Monday to Thursday, 7 = every day.
+ */
+export function calcLeaveTotalDays(start: string, end: string, workDaysWeekly: number = 5): number {
   if (!start || !end) return 1
   const from = new Date(`${start.slice(0, 10)}T00:00:00Z`).getTime()
   const to = new Date(`${end.slice(0, 10)}T00:00:00Z`).getTime()
   if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return 0
+  const n = Number.isFinite(workDaysWeekly) && workDaysWeekly >= 1 && workDaysWeekly <= 7 ? Math.round(workDaysWeekly) : 5
   const holidays = new Map<number, Set<string>>()
   let count = 0
   for (let t = from; t <= to; t += 86400000) {
     const dt = new Date(t)
     const wd = dt.getUTCDay()
-    if (wd === 0 || wd === 6) continue
+    if ((wd === 0 ? 7 : wd) > n) continue
     const y = dt.getUTCFullYear()
     if (!holidays.has(y)) holidays.set(y, saPublicHolidays(y))
     if (holidays.get(y)!.has(isoDay(dt))) continue

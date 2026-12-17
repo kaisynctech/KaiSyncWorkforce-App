@@ -24,6 +24,7 @@ function ApplyLeaveContent() {
   const queryEmployeeId = searchParams.get('employeeId')
 
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(queryEmployeeId ?? '')
+  const [workDays, setWorkDays] = useState(5)
   const [picked, setPicked] = useState<PickedEmployee[]>([])
   const [employeeName, setEmployeeName] = useState('')
   const [companyId, setCompanyId] = useState<string | null>(null)
@@ -78,7 +79,7 @@ function ApplyLeaveContent() {
     const supabase = createClient()
     const { data: emp, error: empErr } = await supabase
       .from('employees')
-      .select('name, surname, company_id')
+      .select('name, surname, company_id, work_days_weekly')
       .eq('id', empId)
       .eq('company_id', companyId)
       .single()
@@ -89,6 +90,7 @@ function ApplyLeaveContent() {
       return
     }
     setEmployeeName(`${emp.name} ${emp.surname}`)
+    setWorkDays(Number((emp as { work_days_weekly?: number | null }).work_days_weekly) || 5)
     void loadLeaveBalances(supabase, companyId, empId).then(b => { if (!b.error) setHrBalances(b.balances) })
     setError(null)
 
@@ -122,9 +124,9 @@ function ApplyLeaveContent() {
       setError('End date must be on or after start date.')
       return
     }
-    const totalDays = calcLeaveTotalDays(startDate, endDate)
+    const totalDays = calcLeaveTotalDays(startDate, endDate, workDays)
     if (totalDays === 0) {
-      setError('These dates are only weekends or public holidays. Choose working days.')
+      setError("These dates are not this employee's work days or are public holidays. Choose working days.")
       return
     }
     setIsBusy(true)
@@ -156,7 +158,7 @@ function ApplyLeaveContent() {
     )
   }
 
-  const totalDays = startDate && endDate ? calcLeaveTotalDays(startDate, endDate) : 0
+  const totalDays = startDate && endDate ? calcLeaveTotalDays(startDate, endDate, workDays) : 0
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
   const annual = getCompanyAnnualDays(leaveType, leaveSettings)
   const hrBal = selectedEmployeeId ? hrBalances?.get(balanceKey(selectedEmployeeId, leaveType)) : undefined
@@ -241,7 +243,7 @@ function ApplyLeaveContent() {
         </div>
 
         <div className="bg-surface-elevated rounded-lg px-3 py-2 text-[13px]">
-          <span className="text-text-secondary">Working days (weekends and public holidays not counted): </span>
+          <span className="text-text-secondary">Working days ({workDays}-day week; public holidays not counted): </span>
           <span className="text-primary font-semibold">{totalDays}</span>
           {totalDays > remaining && remaining >= 0 && (
             <span className="block text-[12px] text-amber-700 mt-1">This is more than the {remaining} day(s) left. You can still save it as HR.</span>

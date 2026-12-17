@@ -118,7 +118,7 @@ export default function EmployeeLeavePage() {
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   type MyBal = { leave_type: string; annual: number; entitled: number; carried: number; carried_expires_on: string | null; used: number; remaining: number; expires_on: string | null }
-  const [myLeave, setMyLeave] = useState<{ show: boolean; allow_negative: boolean; min_notice_days: number; balances: MyBal[] } | null>(null)
+  const [myLeave, setMyLeave] = useState<{ show: boolean; allow_negative: boolean; min_notice_days: number; work_days_weekly?: number; balances: MyBal[] } | null>(null)
   const [companyId, setCompanyId] = useState<string | null>(null)
   const [empId, setEmpId] = useState<string | null>(null)
   const [removeExistingAttachment, setRemoveExistingAttachment] = useState(false)
@@ -229,12 +229,12 @@ export default function EmployeeLeavePage() {
       setFormError('End date cannot be before start date.')
       return
     }
-    if (calcLeaveTotalDays(startDate, endDate) === 0) {
-      setFormError('These dates are only weekends or public holidays. Choose working days.')
+    if (calcLeaveTotalDays(startDate, endDate, workDays) === 0) {
+      setFormError('These dates are not your work days or are public holidays. Choose working days.')
       return
     }
     if (myLeave) {
-      const days = calcLeaveTotalDays(startDate, endDate)
+      const days = calcLeaveTotalDays(startDate, endDate, workDays)
       const bal = myLeave.balances.find(b => b.leave_type.toLowerCase() === leaveType.toLowerCase())
       const alreadyCounted = editRequest && editRequest.status === 'approved' && editRequest.leave_type === leaveType ? Number(editRequest.total_days ?? 0) : 0
       if (!myLeave.allow_negative && bal && days > Number(bal.remaining) + alreadyCounted + 0.001) {
@@ -264,7 +264,7 @@ export default function EmployeeLeavePage() {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rpc = (fn: string, args: Record<string, unknown>) => (supabase.rpc as any)(fn, args)
-    const totalDays = calcLeaveTotalDays(startDate, endDate)
+    const totalDays = calcLeaveTotalDays(startDate, endDate, workDays)
 
     let error: { message: string } | null = null
 
@@ -341,6 +341,7 @@ export default function EmployeeLeavePage() {
     const b = myLeave.balances.find(x => x.leave_type.toLowerCase() === s.leave_type.toLowerCase())
     return b ? { ...s, annual_days: Number(b.entitled) + Number(b.carried), days_approved: Number(b.used), days_remaining: Number(b.remaining) } : s
   }) : calcSummary).filter(s => s.leave_type.toLowerCase() !== 'unpaid leave')
+  const workDays = Number(myLeave?.work_days_weekly) || 5
   const filteredBalances = summary.filter(s => matchText(s.leave_type, balanceTypeFilter))
   const hasBalanceFilters = !!balanceTypeFilter
   const typeOptions = resolveLeaveTypeOptions(leaveSettings)
@@ -654,9 +655,9 @@ export default function EmployeeLeavePage() {
                 <p className="text-[12px] text-text-secondary">
                   Duration:{' '}
                   <span className="font-semibold text-text-primary">
-                    {calcLeaveTotalDays(startDate, endDate)} working day{calcLeaveTotalDays(startDate, endDate) !== 1 ? 's' : ''}
+                    {calcLeaveTotalDays(startDate, endDate, workDays)} working day{calcLeaveTotalDays(startDate, endDate, workDays) !== 1 ? 's' : ''}
                   </span>
-                  <span className="text-text-tertiary"> (weekends and public holidays not counted)</span>
+                  <span className="text-text-tertiary"> (only your work days count; public holidays not counted)</span>
                 </p>
               )}
               <div className="flex flex-col gap-1.5">
