@@ -85,7 +85,8 @@ export default function StaffClaimsPage() {
   const sel = shown.filter(c => picked.has(c.id))
   const selTotal = sel.reduce((s, c) => s + Number(c.amount), 0)
   const allDecide = sel.length > 0 && sel.every(c => c.status === 'submitted' || c.status === 'queried')
-  const allPay = sel.length > 0 && sel.every(c => c.status === 'approved')
+  // Claims on a payslip are paid with the salary, not marked paid here (23 Dec 2026).
+  const allPay = sel.length > 0 && sel.every(c => c.status === 'approved' && !c.payment_approval_id)
   const pickable = (c: Row) => ['submitted', 'queried', 'approved'].includes(c.status)
   const toggle = (id: string) => setPicked(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const anyFilter = search !== '' || JSON.stringify(cols) !== JSON.stringify(EMPTY)
@@ -160,7 +161,9 @@ export default function StaffClaimsPage() {
                   <td className={MONEY_TD} onClick={e => e.stopPropagation()}>
                     {c.receipt_path ? <button type="button" className="text-primary font-medium" onClick={() => void openReceipt(c.receipt_path!)}>View</button> : '—'}
                   </td>
-                  <td className={MONEY_TD}><span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${STATUS[c.status].cls}`}>{STATUS[c.status].label}</span></td>
+                  <td className={MONEY_TD}><span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${STATUS[c.status].cls}`}>{STATUS[c.status].label}</span>
+                    {c.status === 'approved' && c.payment_approval_id && <div className="text-[10px] text-text-secondary mt-0.5">On a payslip</div>}
+                    {c.status === 'paid' && (c.payment_reference ?? '').startsWith('Payslip') && <div className="text-[10px] text-text-secondary mt-0.5">With the salary</div>}</td>
                   <td className={`${MONEY_TD} text-right font-medium`}>{formatCurrency(Number(c.amount), 'ZAR')}</td>
                 </tr>
               ))}
@@ -185,7 +188,7 @@ export default function StaffClaimsPage() {
             </>
           )}
           {allPay && <button type="button" onClick={() => setSheet({ kind: 'pay' })} className="btn-primary h-9 px-4 text-[12.5px]">Mark paid</button>}
-          {!allDecide && !allPay && <span className="text-[12px] text-text-secondary">Pick claims that are all waiting, or all approved.</span>}
+          {!allDecide && !allPay && <span className="text-[12px] text-text-secondary">{sel.some(c => c.status === 'approved' && c.payment_approval_id) ? 'Claims on a payslip are paid with the salary.' : 'Pick claims that are all waiting, or all approved.'}</span>}
         </div>
       )}
 

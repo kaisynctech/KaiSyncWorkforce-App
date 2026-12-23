@@ -1197,6 +1197,8 @@ export interface PayrollSettings {
   eti_sez: boolean
   /** Sunday / public holiday work (BCEA s16, s18), 23 Dec 2026. 'law' or 'more'. */
   sunday_holiday_mode: string
+  /** How approved staff claims are paid: with the salary (payroll) or separately (23 Dec 2026). */
+  claims_pay_mode: string
   sunday_ordinary_rate: number
   sunday_other_rate: number
   holiday_worked_rate: number

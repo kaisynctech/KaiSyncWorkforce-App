@@ -188,6 +188,23 @@ export default function PayrollSettingsPage() {
         </div>
 
         <div className="card p-4">
+          <p className="section-label">CLAIMS AND COMMISSION</p>
+          <p className="text-[12px] text-text-secondary mt-1 mb-3">How approved staff claims (travel, tolls, receipts) are paid. Each person can have their own setting on their profile.</p>
+          <div role="radiogroup" aria-label="How claims are paid" className="space-y-2 mb-3">
+            {([
+              { v: 'payroll', t: 'With the salary (recommended)', d: 'Approved claims go onto the next payslip, taxed correctly and shown on the IRP5. They are marked paid when the payslip is approved.' },
+              { v: 'separate', t: 'Separately', d: 'You pay claims yourself and mark them paid on the Claims tab. Travel paid above the SARS rate per km is then not taxed through payroll.' },
+            ] as const).map(o => (
+              <label key={o.v} className="flex items-start gap-2 cursor-pointer">
+                <input type="radio" name="ps-claims-mode" className="mt-1" checked={(s.claims_pay_mode === 'separate' ? 'separate' : 'payroll') === o.v} onChange={() => set('claims_pay_mode', o.v)} />
+                <span><span className="text-sm text-text-primary font-medium">{o.t}</span><br /><span className="text-[11px] text-text-secondary">{o.d}</span></span>
+              </label>
+            ))}
+          </div>
+          <p className="text-[12px] text-text-secondary">Commission is paid on the payslip so PAYE is deducted (no UIF on commission). It shows on each payslip&apos;s Claims tab, where HR can also add commission worked out any other way.</p>
+        </div>
+
+        <div className="card p-4">
           <p className="section-label">SUNDAY AND PUBLIC HOLIDAY WORK</p>
           <p className="text-[12px] text-text-secondary mt-1 mb-3">
             How much extra to pay when someone works on a Sunday or a public holiday. Each payslip shows how it was worked out, and paying less than the law needs a recorded reason.

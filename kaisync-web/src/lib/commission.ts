@@ -21,6 +21,7 @@ export const BASIS_LABEL: Record<CommissionBasis, string> = { profit: 'profit', 
 const MESSAGES: Record<string, string> = {
   NOT_ALLOWED: 'You don’t have permission to do this.',
   OWN_COMMISSION: 'Someone else has to pay out your own commission.',
+  ON_PAYSLIP: 'This commission is on a pending payslip, so it is paid with the salary (with PAYE). Take it off the payslip (Claims tab) first if you want to pay it separately.',
   BAD_PERCENT: 'The % must be between 0 and 100.',
   BAD_SETTING: 'Choose how commission is worked out and when it’s earned.',
   EMPLOYEE_NOT_FOUND: 'That person isn’t in this company.',

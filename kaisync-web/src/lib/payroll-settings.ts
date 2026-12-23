@@ -48,6 +48,7 @@ export const PAYROLL_SETTINGS_DEFAULTS: Omit<PayrollSettings, 'id' | 'company_id
   eti_registered: false,
   eti_sez: false,
   sunday_holiday_mode: 'law',
+  claims_pay_mode: 'payroll',
   sunday_ordinary_rate: 1.5,
   sunday_other_rate: 2,
   holiday_worked_rate: 2,
@@ -135,6 +136,7 @@ export function prefsToPayrollSettings(
     eti_registered: asBool(p.eti_registered, d.eti_registered),
     eti_sez: asBool(p.eti_sez, d.eti_sez),
     sunday_holiday_mode: p.sunday_holiday_mode === 'more' ? 'more' : 'law',
+    claims_pay_mode: p.claims_pay_mode === 'separate' ? 'separate' : 'payroll',
     // Company rates can't be lower than the law (1.5×, 2×, 2×).
     sunday_ordinary_rate: Math.min(5, Math.max(1.5, asNumber(p.sunday_ordinary_rate, d.sunday_ordinary_rate))),
     sunday_other_rate: Math.min(5, Math.max(2, asNumber(p.sunday_other_rate, d.sunday_other_rate))),

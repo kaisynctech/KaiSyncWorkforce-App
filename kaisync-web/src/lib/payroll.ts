@@ -190,7 +190,7 @@ export async function previewPayrollGenerate(
 
 type PayrollGenerateFunctionBody = {
   company_id: string
-  action: 'generate' | 'recalculate' | 'save_lines'
+  action: 'generate' | 'recalculate' | 'save_lines' | 'save_pay_items'
   period_start?: string
   period_end?: string
   payment_id?: string
@@ -198,6 +198,7 @@ type PayrollGenerateFunctionBody = {
   limit?: number
   only_missing?: boolean
   lines?: Record<string, unknown>
+  pay_items_edit?: PayItemsEdit
   overrides?: {
     payFullBaseSalary?: boolean
     waivePenalties?: boolean
@@ -220,7 +221,7 @@ type PayrollGenerateFunctionBody = {
  * W5: payroll-generate-v2 works in chunks (with the payslip deduction fixes). The live site keeps
  * using payroll-generate until this code goes live, so the two never mix.
  */
-const PAYROLL_FUNCTION = 'payroll-generate-v5'
+const PAYROLL_FUNCTION = 'payroll-generate-v6'
 
 async function callPayrollGenerateFunction(
   supabase: SupabaseClient,
@@ -424,6 +425,30 @@ export type PayslipLineAmounts = {
   sundayHoliday?: import('@/lib/payroll/sunday-holiday').SundayHolidayStored | null
   /** HR typed a different UIF on this payslip: keep it as the person's fixed UIF. Otherwise it isn't stored. */
   uifTyped?: boolean
+}
+
+/** Allowances, claims and commission on a pending payslip (Claims tab, 23 Dec 2026). The server works the payslip out again. */
+export type PayItemsEdit = {
+  excluded_claims?: string[]
+  excluded_commission?: string[]
+  one_offs?: { id?: string; kind: 'travel_allowance' | 'taxable_allowance' | 'subsistence' | 'reimbursement'; label: string; amount: number; nights?: number; meals?: boolean; business80?: boolean }[]
+  hr_commission?: { id?: string; label: string; amount: number; detail?: string }[]
+}
+
+export async function savePayItems(
+  supabase: SupabaseClient,
+  companyId: string,
+  paymentId: string,
+  edit: PayItemsEdit
+): Promise<PayrollResult<{ net_pay: number }>> {
+  const result = await callPayrollGenerateFunction(supabase, {
+    company_id: companyId,
+    action: 'save_pay_items',
+    payment_id: paymentId,
+    pay_items_edit: edit,
+  })
+  if (!result.ok) return result
+  return { ok: true, data: { net_pay: Number(result.data.net_pay ?? 0) } }
 }
 
 export async function savePayslipLines(

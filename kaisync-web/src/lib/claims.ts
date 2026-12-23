@@ -14,6 +14,8 @@ export type Claim = {
   km: number | null; vehicle: 'own' | 'company' | null; rate_per_km: number | null; amount: number; receipt_path: string | null
   bill_to_client: boolean; status: ClaimStatus; manager_note: string | null; decided_at: string | null; paid_at: string | null
   payment_reference: string | null; created_at: string
+  /** The payslip it is paid on, when claims are paid with the salary (23 Dec 2026). */
+  payment_approval_id?: string | null
 }
 export type ClaimInput = {
   id?: string; kind: ClaimKind; claim_date: string; job_id?: string | null; description?: string; from_place?: string; to_place?: string
@@ -78,6 +80,7 @@ const MESSAGES: Record<string, string> = {
   JOB_NOT_FOUND: 'That job no longer exists.',
   NOTE_REQUIRED: 'Add a short note so they know what to fix.',
   OWN_CLAIM: 'Someone else has to approve your own claims.',
+  ON_PAYSLIP: 'This claim is on a payslip, so it is paid with the salary. Take it off the payslip (Claims tab) first if you want to pay it separately.',
   NOT_ALLOWED: 'You don’t have permission to do this.',
   BAD_RATE: 'The rate must be between 0 and 100.',
   UNAUTHORIZED: 'Your session has expired. Sign in again.',

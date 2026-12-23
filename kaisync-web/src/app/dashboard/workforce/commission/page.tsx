@@ -347,6 +347,7 @@ function PaySheet({ count, total, onClose, onPay }: { count: number; total: numb
         <button type="button" disabled={busy} onClick={async () => { setBusy(true); setErr(await onPay(on, method, ref.trim())); setBusy(false) }} className="btn-primary h-11 px-4 text-[14px] disabled:opacity-50">{busy ? 'Saving…' : 'Mark paid'}</button></>}>
       {err && <p className="text-[13px] text-error bg-error/10 rounded-lg px-3 py-2" role="alert">{err}</p>}
       <p className="text-[12.5px] text-text-secondary">Pay the reps from the bank first; this records it and books each payment as money out. Only what’s earned so far is paid.</p>
+      <p className="text-[12.5px] text-amber-900 bg-amber-50 rounded-lg px-3 py-2">Commission paid here has <b>no PAYE deducted</b>. Commission is taxable pay, so it is best paid on the payslip (Payroll › payslip › Claims tab), where PAYE is worked out and it shows on the IRP5.</p>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-[12px] font-medium text-text-secondary">Paid on<input type="date" value={on} max={todaySA()} onChange={e => setOn(e.target.value)} className={field} /></label>
         <label className="text-[12px] font-medium text-text-secondary">How

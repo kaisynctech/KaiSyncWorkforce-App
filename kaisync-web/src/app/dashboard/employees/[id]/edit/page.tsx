@@ -1,5 +1,6 @@
 'use client'
 
+import { EmployeeAllowances } from '@/components/payroll/EmployeeAllowances'
 import { ErrorWithUpgrade } from '@/components/billing/ErrorWithUpgrade'
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
@@ -696,6 +697,7 @@ export default function EditEmployeePage({
               </FormField>
             </div>
           )}
+          {companyId && <EmployeeAllowances companyId={companyId} employeeId={id} />}
           <p className="text-[11px] font-semibold text-text-secondary tracking-wider uppercase pt-1">Monthly deductions (R)</p>
           <div className="grid grid-cols-2 gap-3">
             <FormField label="Medical aid">

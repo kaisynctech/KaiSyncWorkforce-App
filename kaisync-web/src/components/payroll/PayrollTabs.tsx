@@ -2,12 +2,13 @@
 
 import Link from 'next/link'
 
-export type PayrollSection = 'payslips' | 'bank' | 'leave' | 'settings'
+export type PayrollSection = 'payslips' | 'bank' | 'leave' | 'claims' | 'settings'
 
 const TABS: { id: PayrollSection; label: string; href: string }[] = [
   { id: 'payslips', label: 'Payslips', href: '/dashboard/payroll?tab=payslips' },
   { id: 'bank', label: 'Bank & tax', href: '/dashboard/payroll?tab=bank' },
   { id: 'leave', label: 'Leave balances', href: '/dashboard/payroll?tab=leave' },
+  { id: 'claims', label: 'Claims', href: '/dashboard/payroll/claims' },
   { id: 'settings', label: 'Settings', href: '/dashboard/payroll/settings' },
 ]
 

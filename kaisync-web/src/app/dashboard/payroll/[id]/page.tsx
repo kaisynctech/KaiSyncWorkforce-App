@@ -46,6 +46,7 @@ function sundayHolidayKey(days: { date: string; legal: number; paid: number; rul
 import { setLeaveRemaining } from '@/lib/leave-balances'
 import { getCompanyAnnualDays, loadLeaveSettings } from '@/lib/leave-settings'
 import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
+import { PayslipClaimsTab } from '@/components/payroll/PayslipClaimsTab'
 import { emailPayslip, payslipEmailSummary } from '@/lib/payroll/payslip-email'
 import { PayslipEmailNotice, type PayslipEmailSummary } from '@/components/payroll/PayslipEmailNotice'
 import { companyLetterhead } from '@/lib/letterhead'
@@ -53,6 +54,7 @@ import { StepUpDialog } from '@/components/step-up-dialog'
 import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
+import { isPayItemLine, mergePayItemLines, parsePayItems, payeBaseWith, uifBaseWith, type PayItems } from '@/lib/payroll/pay-items'
 import { autoUif, taxablePay } from '@/lib/payroll/slip-tax'
 import {
   annualEarningsOf,
@@ -125,7 +127,7 @@ const PAYSLIP_COLORS: Record<string, { bg: string; fg: string }> = {
 }
 const PAYSLIP_TEMPLATE_SELECT = SHIFT_TEMPLATE_NAMED_SELECT
 
-type SlipTab = 'pay' | 'leave' | 'timesheet' | 'schedule' | 'attention'
+type SlipTab = 'pay' | 'claims' | 'leave' | 'timesheet' | 'schedule' | 'attention'
 
 function clockRange(start?: string | null, end?: string | null): string | null {
   if (!start || !end) return null
@@ -442,6 +444,9 @@ export default function PayslipDetailPage() {
   const [extraDeductions, setExtraDeductions] = useState<PayslipExtraLine[]>([])
   const [meibcApplied, setMeibcApplied] = useState(false)
   const extraRef = useRef({ earnings: [] as PayslipExtraLine[], deductions: [] as PayslipExtraLine[], meibcApplied: false })
+  // Allowances, claims and commission on this payslip (23 Dec 2026). They sit in extra income as 'pi:…' lines.
+  const [payItems, setPayItems] = useState<PayItems | null>(null)
+  const payItemsRef = useRef<PayItems | null>(null)
   extraRef.current = { earnings: extraEarnings, deductions: extraDeductions, meibcApplied }
   const [bonusAmount, setBonusAmount] = useState('')
   const [bonusNote, setBonusNote] = useState('')
@@ -896,7 +901,10 @@ export default function PayslipDetailPage() {
       loanBalance: picked(savedLines?.loanBalance, 0),
       unpaidLeave: picked(savedLines?.unpaidLeave, unpaidLine),
     }
-    let nextEarnings = parseExtraLines(savedLines?.extraEarnings)
+    const nextPayItems = parsePayItems((p as { pay_items?: unknown }).pay_items)
+    payItemsRef.current = nextPayItems
+    setPayItems(nextPayItems)
+    let nextEarnings = mergePayItemLines(parseExtraLines(savedLines?.extraEarnings), nextPayItems)
     let nextDeductions = withEmployeeDeductions(
       parseExtraLines(savedLines?.extraDeductions),
       person as EmployeeDeductionFields | null,
@@ -1368,7 +1376,8 @@ export default function PayslipDetailPage() {
     const targetOvertime = Math.round((otAmount + shTotal) * 100) / 100
     const offsetKey = [...overtimeLateOffsetDates].sort().join(',')
     // Unpaid leave in the key: changing it works PAYE and UIF out again (23 Dec 2026).
-    const syncKey = `${payment.id}|${otAmount}|${offsetKey}|${lines.unpaidLeave}|${shKey}`
+    const piNow = payItemsRef.current
+    const syncKey = `${payment.id}|${otAmount}|${offsetKey}|${lines.unpaidLeave}|${shKey}|${piNow ? `${piNow.totals.amount}:${piNow.totals.taxable}:${piNow.totals.commission}` : ''}`
     const offsetChangedPay = Math.abs(hours - rawHours) >= 0.005
     if (autoApplied.current === syncKey) return
     const saved = (payment as EmployeePayment & { payslip_lines?: Partial<PayslipLineAmounts> | null }).payslip_lines
@@ -1394,8 +1403,10 @@ export default function PayslipDetailPage() {
     const taxable = taxablePay(gross, moneyValue(next.unpaidLeave))
     // SARS figures for this payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026).
     const table = taxTableFor(payment.period_end, taxYears)
-    const bonus = Math.min(moneyValue(next.bonus), taxable)
-    const paye = calculateMonthlyPaye(taxable - bonus, dateOfBirth, null, payeAllowances, { table, bonus })
+    // What is not taxed (part of allowances and claims) is left out of PAYE; commission is also left out of UIF (23 Dec 2026).
+    const payeBase = payeBaseWith(taxable, piNow)
+    const bonus = Math.min(moneyValue(next.bonus), payeBase)
+    const paye = calculateMonthlyPaye(payeBase - bonus, dateOfBirth, null, payeAllowances, { table, bonus })
     // PAYE worked out on gross before 23 Dec 2026 (unpaid leave not taken off) is automatic too.
     const grossBonus = Math.min(moneyValue(next.bonus), gross)
     const payeOnGross = calculateMonthlyPaye(gross - grossBonus, dateOfBirth, null, payeAllowances, { table, bonus: grossBonus })
@@ -1429,7 +1440,7 @@ export default function PayslipDetailPage() {
     // UIF on pay after unpaid leave, unless it is fixed, exempt or typed by a person.
     const currentUif = moneyValue(next.uif)
     const uif = autoUif(currentUif, {
-      gross, taxable,
+      gross, taxable: uifBaseWith(taxable, piNow),
       ratePercent: personPay.uif_rate_percent > 0 ? personPay.uif_rate_percent : uifRate,
       ceiling: uifCeiling,
       fixed: personPay.uif_fixed_amount,
@@ -1437,7 +1448,7 @@ export default function PayslipDetailPage() {
       previousTaxable: prevTaxable,
       // UIF worked out on the pay before overtime / Sunday and public holiday pay changed is automatic too.
       // A UIF frozen at 1% of the salary line (copied from an earlier save) is automatic too.
-      previousTaxables: [taxablePay(previousGross, moneyValue(next.unpaidLeave)), moneyValue(next.regular)],
+      previousTaxables: [taxablePay(previousGross, moneyValue(next.unpaidLeave)), moneyValue(next.regular), taxable],
     })
     if (Math.abs(uif - currentUif) >= 0.01) {
       next = { ...next, uif: moneyText(uif) }
@@ -1448,7 +1459,7 @@ export default function PayslipDetailPage() {
     if (!changed && !offsetPersisted) return
     setLines(next)
     void saveLines(next, { unpaidAbsenceDates: dates, overtimeLateOffsetDates, waive: dates.length === 0 })
-  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling, shReady, shOverrides, shHolidays, shSettings, shPerson, hourlyRateText])
+  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling, shReady, shOverrides, shHolidays, shSettings, shPerson, hourlyRateText, payItems])
 
   async function downloadPdf() {
     if (!payment) return
@@ -1738,6 +1749,7 @@ export default function PayslipDetailPage() {
           <div className="flex flex-wrap gap-2 mt-2">
             {([
               ['pay', 'Payslip'],
+              ['claims', 'Claims'],
               ['leave', 'Leave balance'],
               ['timesheet', 'Timesheet'],
               ['schedule', 'Schedule'],
@@ -2338,7 +2350,15 @@ export default function PayslipDetailPage() {
                   const deduction = extraDeductions[index]
                   return (
                     <tr key={`${income?.id ?? 'income'}-${deduction?.id ?? 'deduction'}`} className="h-9">
-                      {income ? (
+                      {income && isPayItemLine(income.id) ? (
+                        <>
+                          <td className="px-4 text-[13px] border-b border-divider">
+                            {income.label}
+                            <button type="button" onClick={() => setSlipTab('claims')} className="ml-1 text-[11px] text-primary hover:opacity-70" data-noprint>Claims tab</button>
+                          </td>
+                          <td className="px-4 text-right text-[13px] whitespace-nowrap border-b border-divider">{fmtR(income.amount)}</td>
+                        </>
+                      ) : income ? (
                         <>
                           <td className="px-3 border-b border-divider">
                             <span className="inline-flex items-center gap-1 w-full">
@@ -2575,6 +2595,20 @@ export default function PayslipDetailPage() {
           </div>
         )}
         </div>
+
+        {payment.employee_id && payment.period_end && (
+          <div className={slipTab === 'claims' ? 'space-y-4' : 'hidden'}>
+            <PayslipClaimsTab
+              companyId={payment.company_id}
+              paymentId={payment.id}
+              employeeId={payment.employee_id}
+              periodEnd={payment.period_end}
+              canEdit={payment.status === 'pending'}
+              payItems={payItems}
+              onSaved={() => { autoApplied.current = null; void load() }}
+            />
+          </div>
+        )}
 
         <div className={slipTab === 'leave' ? 'space-y-4' : 'hidden'}>
           <LeaveBalancesTable key={leaveTick} companyId={payment.company_id} employeeId={payment.employee_id} onChanged={() => { void refreshLeaveBoxes() }} />
