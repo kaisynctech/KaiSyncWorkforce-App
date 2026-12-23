@@ -32,6 +32,7 @@ const PAYROLL_FILES = [
   'bank-export.ts',
   'slip-tax.ts',
   'sunday-holiday.ts',
+  'pay-items.ts',
 ]
 
 const LIB_FILES = ['punch-session.ts', 'timezone.ts']

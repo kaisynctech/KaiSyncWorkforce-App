@@ -31,6 +31,10 @@ import { calendarMonthBounds } from '../_shared/payroll/period.ts'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } from '../_shared/payroll/sars-paye.ts'
 import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/payroll/slip-tax.ts'
 import { sundayHolidaySettingsFrom, type SundayHolidayCompanySettings, type SundayHolidayOverride, type SundayHolidayStored } from '../_shared/payroll/sunday-holiday.ts'
+import {
+  DEFAULT_PAY_ITEM_RATES, buildPayItems, commissionItem, isPayItemLine, mergePayItemLines, oneOffItem, parsePayItems, payeBaseWith, uifBaseWith, withTotals,
+  type ClaimRow, type CommissionDue, type PayItemRates, type PayItems, type ProfileAllowance,
+} from '../_shared/payroll/pay-items.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -56,7 +60,7 @@ type EmployeeRow = EngineEmployee & {
 
 type RequestBody = {
   company_id: string
-  action: 'generate' | 'recalculate' | 'save_lines'
+  action: 'generate' | 'recalculate' | 'save_lines' | 'save_pay_items'
   period_start: string
   period_end: string
   payment_id?: string
@@ -66,6 +70,13 @@ type RequestBody = {
   /** Create payslips only for people who do not have one yet. Leave existing payslips as they are. */
   only_missing?: boolean
   lines?: Record<string, unknown>
+  /** save_pay_items: what HR changed on the payslip's Claims tab (23 Dec 2026). */
+  pay_items_edit?: {
+    excluded_claims?: unknown
+    excluded_commission?: unknown
+    one_offs?: unknown
+    hr_commission?: unknown
+  }
   overrides?: {
     payFullBaseSalary?: boolean
     waivePenalties?: boolean
@@ -242,13 +253,17 @@ function payeFromCurrentTables(
     forceAutoPaye?: boolean
     /** Sunday / public holiday pay now minus what the saved overtime line holds (23 Dec 2026). */
     sundayHolidayDelta?: number
+    /** Allowances, claims and commission on the payslip now, and the ones the saved lines were made with. */
+    payItems?: PayItems | null
+    previousPayItems?: PayItems | null
   }
 ) {
   // Sunday / public holiday pay is inside the overtime line, so a saved line follows its change.
   const overtime = typed.overtime > 0
     ? Math.round(Math.max(0, typed.overtime + (opts?.sundayHolidayDelta ?? 0)) * 100) / 100
     : Math.round(Math.max(0, engineOvertime) * 100) / 100
-  const extraEarnings = typed.saved.extraEarnings ?? []
+  // Allowances, claims and commission sit in extra income (ids 'pi:…'); they follow the payslip's pay items.
+  const extraEarnings = opts && 'payItems' in opts ? mergePayItemLines(typed.saved.extraEarnings ?? [], opts.payItems ?? null) : (typed.saved.extraEarnings ?? [])
   const extraDeductions = typed.saved.extraDeductions ?? []
   const gross = Math.round((typed.regular + overtime + typed.bonus + typed.saved.incentive + typed.saved.refund + sumExtra(extraEarnings)) * 100) / 100
   // The unpaid leave line follows approved leave (approved, cancelled or changed since it was saved).
@@ -258,6 +273,10 @@ function payeFromCurrentTables(
     : typed.unpaidLeave
   // PAYE, UIF, SDL and ETI are on pay after unpaid leave (23 Dec 2026).
   const taxable = taxablePay(gross, unpaidLeave)
+  // What is not taxed (part of allowances and claims) is left out of PAYE; commission is also left out of UIF.
+  const payItemsNow = opts?.payItems ?? null
+  const payeBase = payeBaseWith(taxable, payItemsNow)
+  const uifBase = uifBaseWith(taxable, payItemsNow)
   const flatOnSavedGross = Math.round(typed.gross * 18) / 100
   const allowances = {
     retirementFundMonthly: emp?.pension_deduction ?? 0,
@@ -265,8 +284,8 @@ function payeFromCurrentTables(
     medicalAidDependants: emp?.medical_aid_dependants ?? 0,
   }
   // SARS figures for the payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026).
-  const bonus = Math.min(typed.bonus, taxable)
-  const sarsPaye = calculateMonthlyPaye(taxable - bonus, dateOfBirth, null, allowances, { table, bonus })
+  const bonus = Math.min(typed.bonus, payeBase)
+  const sarsPaye = calculateMonthlyPaye(payeBase - bonus, dateOfBirth, null, allowances, { table, bonus })
   // Automatic PAYE figures (old flat 18%, the plain tables without pension/medical aid that the
   // payslip page filled in before W5, or the bonus taxed as monthly pay before 10 Dec 2026) are
   // replaced; a PAYE a person typed is kept.
@@ -280,23 +299,26 @@ function payeFromCurrentTables(
   // And the PAYE the saved lines had before overtime / Sunday and public holiday pay changed here (23 Dec 2026).
   const savedTaxable = taxablePay(typed.gross, typed.unpaidLeave)
   const sarsOnSaved = calculateMonthlyPaye(savedTaxable - Math.min(typed.bonus, savedTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, savedTaxable) })
+  // And the PAYE the saved lines had with the pay items they were made with (23 Dec 2026).
+  const savedPayeBase = payeBaseWith(savedTaxable, opts?.previousPayItems ?? null)
+  const sarsOnSavedItems = calculateMonthlyPaye(savedPayeBase - Math.min(typed.bonus, savedPayeBase), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, savedPayeBase) })
   const automatic = Boolean(opts?.forceAutoPaye) || Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
     || Math.abs(typed.paye - bonusAsMonthly) < 0.05 || Math.abs(typed.paye - sarsOnGross) < 0.05 || Math.abs(typed.paye - sarsPaye) < 0.05
-    || Math.abs(typed.paye - sarsOnPrevious) < 0.05 || Math.abs(typed.paye - sarsOnSaved) < 0.05
+    || Math.abs(typed.paye - sarsOnPrevious) < 0.05 || Math.abs(typed.paye - sarsOnSaved) < 0.05 || Math.abs(typed.paye - sarsOnSavedItems) < 0.05
   const paye = automatic ? sarsPaye : typed.paye
   const uifRate = Number(emp?.uif_rate_percent ?? 0) > 0 ? Number(emp?.uif_rate_percent) : (opts?.uifRatePercent ?? 1)
   const uif = opts
     ? autoUif(typed.uif, {
-        gross, taxable, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt), previousTaxable: prevTaxable,
+        gross, taxable: uifBase, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt), previousTaxable: prevTaxable,
         // The pay the saved lines had before overtime / Sunday and public holiday pay changed (23 Dec 2026).
         // A UIF frozen at 1% of the salary line (copied from an earlier save) is automatic too.
-        previousTaxables: [taxablePay(typed.gross, typed.unpaidLeave), typed.regular],
+        previousTaxables: [taxablePay(typed.gross, typed.unpaidLeave), typed.regular, uifBaseWith(savedTaxable, opts?.previousPayItems ?? null), taxable],
       })
     : typed.uif
   const deductions = Math.round((uif + paye + typed.loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100
   const saved = {
-    ...typed.saved, overtime, paye, uif, unpaidLeave,
+    ...typed.saved, overtime, paye, uif, unpaidLeave, extraEarnings,
     ...(opts?.engineUnpaidDays !== undefined ? { unpaidLeaveDays: opts.engineUnpaidDays } : {}),
   }
   const earnings = [
@@ -662,6 +684,168 @@ function ytdFromRows(rows: { gross_pay: number | null; net_pay: number | null; d
   return { gross_pay: gross, paye, uif, net_pay: net }
 }
 
+// ---- Allowances, staff claims and commission on the payslip (23 Dec 2026) -------------------------------
+
+type PayItemContext = {
+  rates: PayItemRates
+  companyClaimsMode: 'payroll' | 'separate'
+  allowances: Map<string, ProfileAllowance[]>
+  /** Approved, unpaid claims per person, with the payslip each is linked to. */
+  claims: Map<string, (ClaimRow & { payment_approval_id: string | null })[]>
+  /** Payslips that hold claims and still count (not rejected). */
+  liveLinks: Set<string>
+  /** Commission still to pay per person. */
+  commission: Map<string, CommissionDue[]>
+  /** Commission already on the person's other pending payslips (commission id → amount). */
+  commissionElsewhere: Map<string, Map<string, number>>
+  /** How each person's claims are paid (their own setting), and who is a contractor. */
+  claimsModes: Map<string, string | null>
+  contractors: Set<string>
+}
+
+function payItemRatesFor(taxRows: Record<string, unknown>[], day: string): PayItemRates {
+  const row = taxRows.find(r => String(r.starts_on) <= day && day <= String(r.ends_on))
+  const n = (v: unknown, d: number) => (Number(v) > 0 ? Number(v) : d)
+  return {
+    kmRate: n(row?.km_rate, DEFAULT_PAY_ITEM_RATES.kmRate),
+    mealsDay: n(row?.subsistence_meals_day, DEFAULT_PAY_ITEM_RATES.mealsDay),
+    incidentalDay: n(row?.subsistence_incidental_day, DEFAULT_PAY_ITEM_RATES.incidentalDay),
+  }
+}
+
+async function loadPayItemContext(
+  admin: SupabaseClient,
+  companyId: string,
+  employeeIds: string[],
+  periodStart: string,
+  periodEnd: string,
+  taxRows: Record<string, unknown>[],
+): Promise<PayItemContext> {
+  type AllowanceRow = ProfileAllowance & { employee_id: string }
+  type ClaimDbRow = ClaimRow & { employee_id: string; payment_approval_id: string | null }
+  const [{ data: prefsRow }, people, allowanceRows, claimRows, commissionRes, pendingRows] = await Promise.all([
+    admin.from('company_settings').select('payroll_preferences').eq('company_id', companyId).maybeSingle(),
+    fetchForIds<{ id: string; claims_pay_mode: string | null; worker_type: string | null }>(employeeIds, part => (from, to) => admin.from('employees')
+      .select('id, claims_pay_mode, worker_type').eq('company_id', companyId).in('id', part).order('id').range(from, to)),
+    fetchForIds<AllowanceRow>(employeeIds, part => (from, to) => admin.from('employee_allowances')
+      .select('id, employee_id, kind, label, amount, business_use_80')
+      .eq('company_id', companyId).in('employee_id', part).order('id').range(from, to)),
+    fetchForIds<ClaimDbRow>(employeeIds, part => (from, to) => admin.from('staff_claims')
+      .select('id, employee_id, kind, claim_date, amount, km, rate_per_km, vehicle, description, from_place, to_place, payment_approval_id')
+      .eq('company_id', companyId).in('employee_id', part).eq('status', 'approved').lte('claim_date', periodEnd)
+      .order('id').range(from, to)),
+    admin.rpc('_commission_rows', { p_company_id: companyId, p_employee_id: null }),
+    fetchForIds<{ id: string; employee_id: string; period_start: string; pay_items: unknown }>(employeeIds, part => (from, to) => admin.from('payment_approvals')
+      .select('id, employee_id, period_start, pay_items')
+      .eq('company_id', companyId).in('employee_id', part).eq('status', 'pending').neq('period_start', periodStart)
+      .not('pay_items', 'is', null).order('id').range(from, to)),
+  ])
+  const prefs = (prefsRow?.payroll_preferences ?? {}) as Record<string, unknown>
+  const allowances = groupBy(allowanceRows, r => r.employee_id)
+  const claims = groupBy(claimRows, r => r.employee_id)
+
+  // Claims linked to a payslip that still counts stay with that payslip.
+  const linkIds = [...new Set(claimRows.map(c => c.payment_approval_id).filter((id): id is string => Boolean(id)))]
+  const liveLinks = new Set<string>()
+  if (linkIds.length > 0) {
+    const linked = await fetchForIds<{ id: string; status: string }>(linkIds, part => (from, to) => admin.from('payment_approvals')
+      .select('id, status').in('id', part).order('id').range(from, to))
+    for (const p of linked) if (p.status !== 'rejected') liveLinks.add(p.id)
+  }
+
+  const commission = new Map<string, CommissionDue[]>()
+  if (!commissionRes.error) {
+    type Row = { id: string; employee_id: string; quote_number: string | null; percent: number; basis: string; base_amount: number; to_pay: number; status: string }
+    for (const r of (commissionRes.data ?? []) as Row[]) {
+      if (r.status === 'cancelled' || !(Number(r.to_pay) > 0) || !employeeIds.includes(r.employee_id)) continue
+      const list = commission.get(r.employee_id) ?? []
+      list.push({
+        commission_id: r.id,
+        amount: Math.round(Number(r.to_pay) * 100) / 100,
+        label: `Commission${r.quote_number ? ` ${r.quote_number}` : ''}`,
+        detail: `${Number(r.percent)}% of ${r.basis === 'sale' ? 'sale value' : 'profit'} R${Number(r.base_amount).toFixed(2)}, earned as the client paid`,
+      })
+      commission.set(r.employee_id, list)
+    }
+  }
+  const commissionElsewhere = new Map<string, Map<string, number>>()
+  for (const p of pendingRows) {
+    const items = parsePayItems(p.pay_items)
+    for (const c of items?.commission ?? []) {
+      if (!c.commission_id) continue
+      const m = commissionElsewhere.get(p.employee_id) ?? new Map<string, number>()
+      m.set(c.commission_id, (m.get(c.commission_id) ?? 0) + c.amount)
+      commissionElsewhere.set(p.employee_id, m)
+    }
+  }
+  return {
+    rates: payItemRatesFor(taxRows, periodEnd),
+    companyClaimsMode: prefs.claims_pay_mode === 'separate' ? 'separate' : 'payroll',
+    allowances, claims, liveLinks, commission, commissionElsewhere,
+    claimsModes: new Map(people.map(p => [p.id, p.claims_pay_mode])),
+    contractors: new Set(people.filter(p => ['contractor', 'subcontractor'].includes(String(p.worker_type ?? '').toLowerCase())).map(p => p.id)),
+  }
+}
+
+/** This payslip's pay items, or null when the person has none (and had none). */
+function payItemsFor(
+  ctx: PayItemContext,
+  emp: { id: string },
+  slipId: string | null,
+  existingRaw: unknown,
+): PayItems | null {
+  const existing = parsePayItems(existingRaw)
+  // Independent contractors are not on payroll: no allowances, claims or commission through a payslip.
+  const contractor = ctx.contractors.has(emp.id)
+  const own = ctx.claimsModes.get(emp.id)
+  const mode = own === 'payroll' || own === 'separate' ? own : ctx.companyClaimsMode
+  const claims = contractor || mode !== 'payroll'
+    ? []
+    : (ctx.claims.get(emp.id) ?? []).filter(c => !c.payment_approval_id || c.payment_approval_id === slipId || !ctx.liveLinks.has(c.payment_approval_id))
+  const elsewhere = ctx.commissionElsewhere.get(emp.id)
+  const commissionDue = (ctx.commission.get(emp.id) ?? [])
+    .map(c => ({ ...c, amount: Math.round((c.amount - (elsewhere?.get(c.commission_id) ?? 0)) * 100) / 100 }))
+    .filter(c => c.amount > 0)
+  const items = buildPayItems({
+    existing,
+    allowances: contractor ? [] : (ctx.allowances.get(emp.id) ?? []),
+    claims,
+    commissionDue,
+    rates: ctx.rates,
+  })
+  const empty = items.allowances.length + items.claims.length + items.commission.length === 0
+  return empty && !existing ? null : items
+}
+
+/** Lines with the pay items in extra income. */
+function linesWithPayItems(lines: Record<string, unknown>, items: PayItems | null): Record<string, unknown> {
+  if (!items && !(Array.isArray(lines.extraEarnings) && (lines.extraEarnings as { id?: unknown }[]).some(l => isPayItemLine(l?.id)))) return lines
+  return { ...lines, extraEarnings: mergePayItemLines(parseExtraLines(lines.extraEarnings), items) }
+}
+
+/** Lines for a payslip that has none yet (made from the engine's figures), so pay items can be added. */
+function linesFromSlip(slip: { regular_pay: number; overtime_pay: number; unpaid_leave_days?: number; deductions_breakdown: { label: string; amount: number }[] }): Record<string, unknown> {
+  const pick = (label: string) => (slip.deductions_breakdown ?? []).filter(d => d.label.trim().toLowerCase().startsWith(label)).reduce((s, d) => s + Number(d.amount || 0), 0)
+  return {
+    regular: slip.regular_pay, overtime: slip.overtime_pay, bonus: 0, incentive: 0, refund: 0,
+    uif: pick('uif'), paye: pick('paye'), loanDeduction: 0, loanBalance: 0, unpaidLeave: pick('unpaid leave'),
+    unpaidLeaveDays: Number(slip.unpaid_leave_days ?? 0), extraEarnings: [], extraDeductions: [],
+  }
+}
+
+/** Link the claims on a payslip to it (and unlink the ones taken off), so no other payslip pays them. */
+async function linkPayslipClaims(admin: SupabaseClient, companyId: string, slipId: string, items: PayItems | null): Promise<string | null> {
+  const ids = (items?.claims ?? []).map(c => c.id)
+  const { error: offErr } = await admin.from('staff_claims').update({ payment_approval_id: null })
+    .eq('company_id', companyId).eq('payment_approval_id', slipId).eq('status', 'approved')
+    .not('id', 'in', `(${ids.length > 0 ? ids.join(',') : '00000000-0000-0000-0000-000000000000'})`)
+  if (offErr) return offErr.message
+  if (ids.length === 0) return null
+  const { error } = await admin.from('staff_claims').update({ payment_approval_id: slipId })
+    .eq('company_id', companyId).eq('status', 'approved').in('id', ids)
+  return error ? error.message : null
+}
+
 async function handleGenerate(
   admin: SupabaseClient,
   userClient: SupabaseClient,
@@ -720,6 +904,7 @@ async function handleGenerate(
     audit_log: unknown
     unpaid_leave_days: number | null
     sunday_holiday: unknown
+    pay_items: unknown
   }
   type PriorSlip = { employee_id: string; period_start: string; payslip_lines: Record<string, unknown> | null; pay_full_base_salary: boolean | null; waive_penalties: boolean | null }
   type LeaveRow = { employee_id: string; leave_type: string | null; start_date: string; end_date: string; total_days: number | null; half_day_start: boolean | null; half_day_end: boolean | null }
@@ -742,7 +927,7 @@ async function handleGenerate(
   try {
     ;[existing, punchRows, leaveRows, salaryRows, ytdRows, absenceRows, priorRows] = await Promise.all([
       fetchForIds<ExistingPay>(ids, part => (from, to) => admin.from('payment_approvals')
-        .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log, unpaid_leave_days, sunday_holiday')
+        .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log, unpaid_leave_days, sunday_holiday, pay_items')
         .eq('company_id', companyId).in('employee_id', part)
         .gte('period_start', periodStart).lte('period_start', periodEnd).neq('status', 'rejected')
         .order('id').range(from, to)),
@@ -804,6 +989,14 @@ async function handleGenerate(
   const errors: string[] = []
   const updates: (() => Promise<void>)[] = []
   const inserts: { name: string; row: Record<string, unknown> }[] = []
+
+  // Allowances, claims and commission (23 Dec 2026). If they can't be read, payslips are made as before.
+  let payCtx: PayItemContext | null = null
+  try {
+    payCtx = await loadPayItemContext(admin, companyId, ids, periodStart, periodEnd, (taxRows ?? []) as Record<string, unknown>[])
+  } catch (err) {
+    errors.push(`Allowances, claims and commission were not added: ${err instanceof Error ? err.message : String(err)}`)
+  }
 
   for (const raw of chunk) {
     if (!isEligibleForPeriod(raw, periodStart, periodEnd)) { skipped++; continue }
@@ -896,13 +1089,19 @@ async function handleGenerate(
 
     if (existingPay) {
       const priorAudit = Array.isArray(existingPay.audit_log) ? existingPay.audit_log : []
-      const typed = existingPay.payslip_lines && typeof existingPay.payslip_lines === 'object'
-        ? payeFromCurrentTables(totalsFromLines(existingPay.payslip_lines, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+      // Allowances, claims and commission on this payslip (undefined: could not be read, leave as they are).
+      const slipItems = payCtx ? payItemsFor(payCtx, raw, existingPay.id, existingPay.pay_items) : undefined
+      const hasLines = Boolean(existingPay.payslip_lines && typeof existingPay.payslip_lines === 'object')
+      const baseLines = hasLines ? existingPay.payslip_lines as Record<string, unknown> : (slipItems ? linesFromSlip(slip) : null)
+      const typed = baseLines
+        ? payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
             uifRatePercent: settings.uif_rate_percent,
             uifCeiling: settings.uif_ceiling_monthly,
             engineUnpaidDays: slip.unpaid_leave_days,
-            previousUnpaidDays: existingPay.unpaid_leave_days ?? 0,
-            sundayHolidayDelta: (slip.sunday_holiday?.total ?? 0) - (parseSundayHoliday(existingPay.sunday_holiday)?.total ?? 0),
+            previousUnpaidDays: hasLines ? (existingPay.unpaid_leave_days ?? 0) : slip.unpaid_leave_days,
+            sundayHolidayDelta: hasLines ? (slip.sunday_holiday?.total ?? 0) - (parseSundayHoliday(existingPay.sunday_holiday)?.total ?? 0) : 0,
+            ...(hasLines ? {} : { forceAutoPaye: true }),
+            ...(slipItems !== undefined ? { payItems: slipItems, previousPayItems: parsePayItems(existingPay.pay_items) } : {}),
           })
         : null
       const patch = {
@@ -923,6 +1122,7 @@ async function handleGenerate(
               payslip_lines: typed.saved,
             }
           : {}),
+        ...(slipItems !== undefined ? { pay_items: slipItems } : {}),
         audit_log: [
           ...priorAudit,
           { action: 'refreshed', detail: `Month ${periodStart} to ${periodEnd} by user ${actorUserId}`, at: new Date().toISOString() },
@@ -931,12 +1131,20 @@ async function handleGenerate(
       updates.push(async () => {
         const { error } = await admin.from('payment_approvals').update(patch).eq('id', existingPay.id).eq('company_id', companyId)
         if (error) errors.push(`${who}: ${error.message}`)
-        else updated++
+        else {
+          updated++
+          if (slipItems !== undefined) {
+            const linkErr = await linkPayslipClaims(admin, companyId, existingPay.id, slipItems)
+            if (linkErr) errors.push(`${who}: claims not linked: ${linkErr}`)
+          }
+        }
       })
       continue
     }
 
     const priorSlip = priorBy.get(raw.id)
+    const newId = crypto.randomUUID()
+    const newItems = payCtx ? payItemsFor(payCtx, raw, newId, null) : undefined
     // Last month's lines carry over, except amounts for that month only: overtime, bonus, refund and
     // unpaid leave start again (23 Dec 2026). PAYE and UIF are worked out again when they were automatic.
     let carried: ReturnType<typeof payeFromCurrentTables> | null = null
@@ -955,6 +1163,18 @@ async function handleGenerate(
         engineUnpaidDays: slip.unpaid_leave_days,
         previousUnpaidDays: 0,
         forceAutoPaye: priorPayeAutomatic,
+        ...(newItems !== undefined ? { payItems: newItems, previousPayItems: null } : {}),
+      })
+    } else if (newItems) {
+      // No earlier payslip: lines from the engine's figures, with the allowances, claims and commission added.
+      carried = payeFromCurrentTables(totalsFromLines(linesFromSlip(slip), companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+        uifRatePercent: settings.uif_rate_percent,
+        uifCeiling: settings.uif_ceiling_monthly,
+        engineUnpaidDays: slip.unpaid_leave_days,
+        previousUnpaidDays: slip.unpaid_leave_days,
+        forceAutoPaye: true,
+        payItems: newItems,
+        previousPayItems: null,
       })
     }
     inserts.push({
@@ -979,6 +1199,8 @@ async function handleGenerate(
               waive_penalties: priorSlip?.waive_penalties ?? false,
             }
           : {}),
+        id: newId,
+        ...(newItems !== undefined ? { pay_items: newItems } : {}),
         company_id: companyId,
         employee_id: slip.employee_id,
         audit_log: [
@@ -1004,6 +1226,11 @@ async function handleGenerate(
       }), 8)
     }
   }
+  // Claims on new payslips are linked to them, so no other payslip pays them.
+  await runLimited(inserts.filter(i => (parsePayItems(i.row.pay_items)?.claims.length ?? 0) > 0).map(i => async () => {
+    const linkErr = await linkPayslipClaims(admin, companyId, String(i.row.id), parsePayItems(i.row.pay_items))
+    if (linkErr) errors.push(`${i.name}: claims not linked: ${linkErr}`)
+  }), 8)
   await runLimited(updates, 8)
 
   return json({ ok: true, generated, updated, skipped, errors, total, processed: offset + chunk.length, next_offset: nextOffset })
@@ -1127,9 +1354,18 @@ async function handleRecalculate(
   if (!slip) return json({ ok: false, error: 'Could not calculate payslip for this employee/period.' }, 400)
 
   const priorAudit = Array.isArray(payment.audit_log) ? payment.audit_log : []
+  // Allowances, claims and commission on this payslip (23 Dec 2026); the payslip screen puts them in the lines.
+  let recalcItems: PayItems | null | undefined
+  try {
+    const ctx = await loadPayItemContext(admin, companyId, [payment.employee_id], payment.period_start, payment.period_end, (taxRows ?? []) as Record<string, unknown>[])
+    recalcItems = payItemsFor(ctx, { id: payment.employee_id }, paymentId, (payment as { pay_items?: unknown }).pay_items)
+  } catch {
+    recalcItems = undefined
+  }
   const { error: updErr } = await admin
     .from('payment_approvals')
     .update({
+      ...(recalcItems !== undefined ? { pay_items: recalcItems } : {}),
       regular_hours: slip.regular_hours,
       overtime_hours: slip.overtime_hours,
       working_days: slip.working_days,
@@ -1167,6 +1403,10 @@ async function handleRecalculate(
     })
     .eq('id', paymentId)
   if (updErr) return json({ ok: false, error: updErr.message }, 500)
+  if (recalcItems !== undefined) {
+    const linkErr = await linkPayslipClaims(admin, companyId, paymentId, recalcItems)
+    if (linkErr) return json({ ok: false, error: `Claims not linked: ${linkErr}` }, 500)
+  }
 
   return json({ ok: true })
 }
@@ -1182,13 +1422,15 @@ async function handleSaveLines(
 
   const { data: payment, error: payErr } = await admin
     .from('payment_approvals')
-    .select('id, employee_id, company_id, status, period_start, period_end, audit_log, payslip_lines')
+    .select('id, employee_id, company_id, status, period_start, period_end, audit_log, payslip_lines, pay_items')
     .eq('id', paymentId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (payErr) return json({ ok: false, error: payErr.message }, 500)
   if (!payment) return json({ ok: false, error: 'Payslip not found.' }, 404)
   if (payment.status !== 'pending') return json({ ok: false, error: 'Only a pending payslip can be edited.' }, 400)
+  // Allowances, claims and commission lines always come from the payslip's pay items (23 Dec 2026).
+  body.lines = { ...body.lines, extraEarnings: mergePayItemLines(parseExtraLines(body.lines.extraEarnings), parsePayItems(payment.pay_items)) }
 
   const { data: lockRow, error: lockErr } = await admin
     .from('payroll_period_locks')
@@ -1290,6 +1532,113 @@ async function handleSaveLines(
   })
 }
 
+/** The Claims tab on a payslip: claims / commission left off, one-off allowances, commission typed by HR (23 Dec 2026). */
+async function handleSavePayItems(
+  admin: SupabaseClient,
+  userClient: SupabaseClient,
+  body: RequestBody,
+  actorUserId: string
+) {
+  const { company_id: companyId, payment_id: paymentId } = body
+  if (!paymentId) return json({ ok: false, error: 'Missing payment_id.' }, 400)
+  const edit = body.pay_items_edit ?? {}
+
+  const { data: payment, error: payErr } = await admin.from('payment_approvals').select('*')
+    .eq('id', paymentId).eq('company_id', companyId).maybeSingle()
+  if (payErr) return json({ ok: false, error: payErr.message }, 500)
+  if (!payment) return json({ ok: false, error: 'Payslip not found.' }, 404)
+  if (payment.status !== 'pending') return json({ ok: false, error: 'Only a pending payslip can be changed.' }, 400)
+  const { data: lockRow } = await admin.from('payroll_period_locks').select('company_id')
+    .eq('company_id', companyId).eq('period_start', payment.period_start).eq('period_end', payment.period_end).maybeSingle()
+  if (lockRow) return json({ ok: false, error: 'This payroll period is locked.' }, 409)
+
+  const settingsRes = await loadSettings(userClient, companyId)
+  if (!settingsRes.ok) return json({ ok: false, error: settingsRes.message }, 400)
+  const { data: emp, error: empErr } = await admin.from('employees').select(EMP_SELECT).eq('id', payment.employee_id).eq('company_id', companyId).maybeSingle()
+  if (empErr) return json({ ok: false, error: empErr.message }, 500)
+  if (!emp) return json({ ok: false, error: 'Employee not found.' }, 404)
+  const { data: taxRows } = await admin.from('payroll_tax_years').select('*')
+  const taxYears = ((taxRows ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
+
+  const uuidList = (v: unknown) => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)).slice(0, 500) : undefined
+  const money = (v: unknown) => { const n = Math.round(Number(v) * 100) / 100; return Number.isFinite(n) && n > 0 && n < 1_000_000 ? n : null }
+  const text = (v: unknown, fallback: string) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : fallback)
+  const newId = (prefix: string, v: unknown) => (typeof v === 'string' && /^[a-z]{1,3}:[0-9a-f-]{36}$/i.test(v) ? v : `${prefix}:${crypto.randomUUID()}`)
+
+  const ctx = await loadPayItemContext(admin, companyId, [payment.employee_id], payment.period_start, payment.period_end, (taxRows ?? []) as Record<string, unknown>[])
+  const stored = parsePayItems(payment.pay_items)
+  const base = stored ?? buildPayItems({ existing: null, allowances: [], claims: [], commissionDue: [], rates: ctx.rates })
+
+  let oneOffs = base.allowances.filter(i => i.source === 'payslip')
+  if (edit.one_offs !== undefined) {
+    if (!Array.isArray(edit.one_offs) || edit.one_offs.length > 50) return json({ ok: false, error: 'Too many one-off amounts.' }, 400)
+    oneOffs = []
+    for (const raw of edit.one_offs as Record<string, unknown>[]) {
+      const kind = raw?.kind
+      if (kind !== 'travel_allowance' && kind !== 'taxable_allowance' && kind !== 'subsistence' && kind !== 'reimbursement') return json({ ok: false, error: 'Choose what kind of amount it is.' }, 400)
+      const amount = money(raw.amount)
+      if (amount === null) return json({ ok: false, error: 'Type an amount above R0.' }, 400)
+      const nights = Math.round(Number(raw.nights ?? 0))
+      if (kind === 'subsistence' && !(nights >= 1 && nights <= 62)) return json({ ok: false, error: 'Type how many nights away (1 to 62).' }, 400)
+      oneOffs.push(oneOffItem({
+        kind, id: newId('o', raw.id), label: text(raw.label, ''), amount,
+        nights: kind === 'subsistence' ? nights : undefined, meals: raw.meals !== false, business80: raw.business80 === true,
+      }, ctx.rates))
+    }
+  }
+  let hrCommission = base.commission.filter(i => i.source === 'hr')
+  if (edit.hr_commission !== undefined) {
+    if (!Array.isArray(edit.hr_commission) || edit.hr_commission.length > 50) return json({ ok: false, error: 'Too many commission amounts.' }, 400)
+    hrCommission = []
+    for (const raw of edit.hr_commission as Record<string, unknown>[]) {
+      const amount = money(raw?.amount)
+      if (amount === null) return json({ ok: false, error: 'Type a commission amount above R0.' }, 400)
+      hrCommission.push(commissionItem({
+        id: newId('hr', raw.id), label: text(raw.label, 'Commission'), amount, source: 'hr',
+        detail: typeof raw.detail === 'string' && raw.detail.trim() ? raw.detail.trim().slice(0, 120) : 'Typed by HR',
+      }))
+    }
+  }
+  const edited = withTotals({
+    allowances: [...base.allowances.filter(i => i.source !== 'payslip'), ...oneOffs],
+    claims: base.claims,
+    commission: [...base.commission.filter(i => i.source !== 'hr'), ...hrCommission],
+    excluded_claims: uuidList(edit.excluded_claims) ?? base.excluded_claims,
+    excluded_commission: uuidList(edit.excluded_commission) ?? base.excluded_commission,
+  })
+  const items = payItemsFor(ctx, { id: payment.employee_id }, paymentId, edited)
+
+  const hasLines = Boolean(payment.payslip_lines && typeof payment.payslip_lines === 'object' && !Array.isArray(payment.payslip_lines))
+  const baseLines = hasLines
+    ? payment.payslip_lines as Record<string, unknown>
+    : linesFromSlip({ regular_pay: Number(payment.regular_pay ?? 0), overtime_pay: Number(payment.overtime_pay ?? 0), unpaid_leave_days: Number(payment.unpaid_leave_days ?? 0), deductions_breakdown: Array.isArray(payment.deductions_breakdown) ? payment.deductions_breakdown : [] })
+  const raw = emp as EmployeeRow
+  const typed = totalsFromLines(baseLines, companyId, raw)
+  const res = payeFromCurrentTables(typed, typed.overtime, raw.date_of_birth ?? null, raw, taxTableFor(payment.period_end, taxYears), {
+    uifRatePercent: settingsRes.settings.uif_rate_percent,
+    uifCeiling: settingsRes.settings.uif_ceiling_monthly,
+    ...(hasLines ? {} : { forceAutoPaye: true }),
+    payItems: items,
+    previousPayItems: stored,
+  })
+  const priorAudit = Array.isArray(payment.audit_log) ? payment.audit_log : []
+  const { error: updErr } = await admin.from('payment_approvals').update({
+    regular_pay: res.regular, overtime_pay: res.overtime, base_salary: res.regular, gross_pay: res.gross,
+    deductions: res.deductions, net_pay: res.net, bonus_amount: res.bonus, manual_adjustment: res.loanDeduction,
+    manual_paye_override: res.paye, earnings_breakdown: res.earnings, deductions_breakdown: res.deductionLines,
+    payslip_lines: res.saved, pay_items: items,
+    audit_log: [...priorAudit, {
+      action: 'pay items updated',
+      detail: `Allowances, claims and commission changed by user ${actorUserId}: ${items ? `R${items.totals.amount.toFixed(2)} (R${items.totals.taxable.toFixed(2)} taxed)` : 'none'}`,
+      at: new Date().toISOString(),
+    }],
+  }).eq('id', paymentId).eq('company_id', companyId)
+  if (updErr) return json({ ok: false, error: updErr.message }, 500)
+  const linkErr = await linkPayslipClaims(admin, companyId, paymentId, items)
+  if (linkErr) return json({ ok: false, error: `Claims not linked: ${linkErr}` }, 500)
+  return json({ ok: true, pay_items: items, gross_pay: res.gross, deductions: res.deductions, net_pay: res.net })
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
@@ -1315,8 +1664,8 @@ Deno.serve(async (req: Request) => {
     if (!body.company_id || !body.action) {
       return json({ error: 'Missing company_id or action' }, 400)
     }
-    if (body.action !== 'generate' && body.action !== 'recalculate' && body.action !== 'save_lines') {
-      return json({ error: 'action must be "generate", "recalculate", or "save_lines"' }, 400)
+    if (body.action !== 'generate' && body.action !== 'recalculate' && body.action !== 'save_lines' && body.action !== 'save_pay_items') {
+      return json({ error: 'action must be "generate", "recalculate", "save_lines" or "save_pay_items"' }, 400)
     }
     if (body.action === 'generate' && (!body.period_start || !body.period_end)) {
       return json({ error: 'Missing period_start or period_end' }, 400)
@@ -1343,6 +1692,9 @@ Deno.serve(async (req: Request) => {
     }
     if (body.action === 'save_lines') {
       return await handleSaveLines(admin, body, user.id)
+    }
+    if (body.action === 'save_pay_items') {
+      return await handleSavePayItems(admin, userClient, body, user.id)
     }
     return await handleRecalculate(admin, userClient, body, user.id)
   } catch (err) {
