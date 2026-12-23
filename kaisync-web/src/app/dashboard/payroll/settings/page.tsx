@@ -178,12 +178,13 @@ export default function PayrollSettingsPage() {
           <Row label="Full salary for mid-month joiners" id="ps-5">
             <Sw id="ps-5" checked={s.pay_full_salary_for_mid_month_joiners} onChange={v => set('pay_full_salary_for_mid_month_joiners', v)} />
           </Row>
-          <Row label="Pay salary on public holidays" id="ps-6">
-            <Sw id="ps-6" checked={s.pay_salary_on_public_holidays} onChange={v => set('pay_salary_on_public_holidays', v)} />
-          </Row>
-          <Row label="Pay hourly on public holidays" id="ps-7">
-            <Sw id="ps-7" checked={s.pay_hourly_on_public_holidays} onChange={v => set('pay_hourly_on_public_holidays', v)} />
-          </Row>
+          <div className="grid grid-cols-[1fr_auto] items-start gap-3 py-1.5">
+            <div>
+              <p className="text-sm text-text-primary">Public holidays not worked</p>
+              <p className="text-[11px] text-text-secondary mt-0.5">A public holiday on someone&apos;s normal work day is always paid (BCEA s18). Salary staff keep their full salary; hourly and daily staff get a normal day&apos;s pay.</p>
+            </div>
+            <span className="text-[12px] font-semibold text-success whitespace-nowrap">Always paid</span>
+          </div>
         </div>
 
         <div className="card p-4">

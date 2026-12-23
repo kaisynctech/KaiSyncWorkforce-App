@@ -31,4 +31,13 @@ describe('prefsToPayrollSettings / payrollSettingsToPrefs', () => {
     expect(prefs.uif_rate_percent).toBe(1.5)
     expect(prefs.payroll_use_sars_tax_tables).toBe(true)
   })
+
+  it('always pays public holidays not worked (BCEA s18): an old off value is ignored', () => {
+    const s = prefsToPayrollSettings('co-1', { pay_salary_on_public_holidays: false, pay_hourly_on_public_holidays: false })
+    expect(s.pay_salary_on_public_holidays).toBe(true)
+    expect(s.pay_hourly_on_public_holidays).toBe(true)
+    const prefs = payrollSettingsToPrefs({ ...s, pay_hourly_on_public_holidays: false })
+    expect(prefs.pay_hourly_on_public_holidays).toBe(true)
+    expect(prefs.payroll_pay_hourly_public_holidays).toBe(true)
+  })
 })

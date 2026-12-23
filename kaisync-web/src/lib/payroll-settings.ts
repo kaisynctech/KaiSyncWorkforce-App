@@ -95,8 +95,9 @@ export function prefsToPayrollSettings(
       p.pay_full_salary_for_mid_month_joiners,
       d.pay_full_salary_for_mid_month_joiners
     ),
-    pay_salary_on_public_holidays: asBool(p.pay_salary_on_public_holidays, d.pay_salary_on_public_holidays),
-    pay_hourly_on_public_holidays: asBool(p.pay_hourly_on_public_holidays, d.pay_hourly_on_public_holidays),
+    // Public holidays on a normal work day are always paid (BCEA s18(1)); there is no switch to turn this off (23 Dec 2026).
+    pay_salary_on_public_holidays: true,
+    pay_hourly_on_public_holidays: true,
     late_threshold_minutes: asNumber(p.late_threshold_minutes, d.late_threshold_minutes),
     ot_start_after_minutes: asNumber(p.ot_start_after_minutes, d.ot_start_after_minutes),
     deduct_absent_from_pay: asBool(p.deduct_absent_from_pay, d.deduct_absent_from_pay),
@@ -157,8 +158,8 @@ export function payrollSettingsToPrefs(settings: Partial<PayrollSettings>): Pref
     // KaiFlow.Payroll.PayrollPolicy.WriteTo aliases (best-effort parity)
     payroll_salary_ignore_attendance_deductions: rest.salary_ignore_attendance_deductions,
     payroll_allow_ot_for_salary: rest.allow_overtime_for_salary,
-    payroll_pay_salary_public_holidays: rest.pay_salary_on_public_holidays,
-    payroll_pay_hourly_public_holidays: rest.pay_hourly_on_public_holidays,
+    payroll_pay_salary_public_holidays: true,
+    payroll_pay_hourly_public_holidays: true,
     payroll_pay_full_salary_mid_month_join: rest.pay_full_salary_for_mid_month_joiners,
     payroll_payslip_release_day: rest.payslip_release_day,
     payroll_auto_release_payslips: rest.auto_release_payslips_on_release_day,
