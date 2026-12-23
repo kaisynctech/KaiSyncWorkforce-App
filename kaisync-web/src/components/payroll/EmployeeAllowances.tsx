@@ -35,20 +35,22 @@ export function EmployeeAllowances({ companyId, employeeId }: { companyId: strin
   useEffect(() => { void load() }, [employeeId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasTravel = rows.some(r => r.kind === 'travel')
+  // Only one travel allowance per person: once there is one, new allowances are the other kind.
+  const kind: 'travel' | 'taxable' = hasTravel ? 'taxable' : draft.kind
 
   async function add() {
     const amount = Number(draft.amount.replace(',', '.'))
     if (!(amount > 0)) { setMsg({ ok: false, text: 'Type an amount above R0.' }); return }
-    if (draft.kind === 'taxable' && !draft.label.trim()) { setMsg({ ok: false, text: 'Type what the allowance is for, e.g. Cellphone.' }); return }
+    if (kind === 'taxable' && !draft.label.trim()) { setMsg({ ok: false, text: 'Type what the allowance is for, e.g. Cellphone.' }); return }
     setBusy(true)
     const { error } = await createClient().from('employee_allowances' as never).insert({
-      company_id: companyId, employee_id: employeeId, kind: draft.kind,
-      label: draft.kind === 'travel' ? (draft.label.trim() || 'Travel allowance') : draft.label.trim(),
-      amount, business_use_80: draft.kind === 'travel' && draft.business80,
+      company_id: companyId, employee_id: employeeId, kind,
+      label: kind === 'travel' ? (draft.label.trim() || 'Travel allowance') : draft.label.trim(),
+      amount, business_use_80: kind === 'travel' && draft.business80,
     } as never)
     setBusy(false)
     if (error) { setMsg({ ok: false, text: error.message.includes('one_travel') ? 'This person already has a travel allowance. Change that one instead.' : error.message }); return }
-    setDraft({ kind: hasTravel ? 'taxable' : 'travel', label: '', amount: '', business80: false })
+    setDraft({ kind: 'taxable', label: '', amount: '', business80: false })
     setMsg({ ok: true, text: 'Allowance saved. It is added to their pending payslip when payslips are updated.' })
     void load()
   }
@@ -98,14 +100,14 @@ export function EmployeeAllowances({ companyId, employeeId }: { companyId: strin
       )}
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-[11px] text-text-secondary">Add allowance<br />
-          <select value={draft.kind} onChange={e => setDraft(d => ({ ...d, kind: e.target.value as 'travel' | 'taxable' }))} className={field}>
+          <select value={kind} onChange={e => setDraft(d => ({ ...d, kind: e.target.value as 'travel' | 'taxable' }))} className={field}>
             {!hasTravel && <option value="travel">Travel allowance (car)</option>}
             <option value="taxable">Cellphone / other taxable</option>
           </select>
         </label>
-        <label className="text-[11px] text-text-secondary">What for<br /><input value={draft.label} onChange={e => setDraft(d => ({ ...d, label: e.target.value }))} placeholder={draft.kind === 'travel' ? 'Travel allowance' : 'Cellphone'} className={`${field} w-36`} /></label>
+        <label className="text-[11px] text-text-secondary">What for<br /><input value={draft.label} onChange={e => setDraft(d => ({ ...d, label: e.target.value }))} placeholder={kind === 'travel' ? 'Travel allowance' : 'Cellphone'} className={`${field} w-36`} /></label>
         <label className="text-[11px] text-text-secondary">A month (R)<br /><input type="number" min="0" step="0.01" value={draft.amount} onChange={e => setDraft(d => ({ ...d, amount: e.target.value }))} className={`${field} w-28 text-right`} /></label>
-        {draft.kind === 'travel' && (
+        {kind === 'travel' && (
           <label className="text-[11px] text-text-secondary inline-flex items-center gap-1 h-8"><input type="checkbox" checked={draft.business80} onChange={e => setDraft(d => ({ ...d, business80: e.target.checked }))} /> 80%+ business use</label>
         )}
         <button type="button" disabled={busy} onClick={() => void add()} className="h-8 px-3 rounded-md bg-primary text-white text-[12px] font-semibold disabled:opacity-50">Add</button>
