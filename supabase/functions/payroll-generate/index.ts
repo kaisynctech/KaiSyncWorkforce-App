@@ -286,7 +286,8 @@ function payeFromCurrentTables(
     ? autoUif(typed.uif, {
         gross, taxable, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt), previousTaxable: prevTaxable,
         // The pay the saved lines had before overtime / Sunday and public holiday pay changed (23 Dec 2026).
-        previousTaxables: [taxablePay(typed.gross, typed.unpaidLeave)],
+        // A UIF frozen at 1% of the salary line (copied from an earlier save) is automatic too.
+        previousTaxables: [taxablePay(typed.gross, typed.unpaidLeave), typed.regular],
       })
     : typed.uif
   const deductions = Math.round((uif + paye + typed.loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100

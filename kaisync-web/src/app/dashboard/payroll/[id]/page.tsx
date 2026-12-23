@@ -1433,7 +1433,8 @@ export default function PayslipDetailPage() {
       exempt: personPay.uif_exempt,
       previousTaxable: prevTaxable,
       // UIF worked out on the pay before overtime / Sunday and public holiday pay changed is automatic too.
-      previousTaxables: [taxablePay(previousGross, moneyValue(next.unpaidLeave))],
+      // A UIF frozen at 1% of the salary line (copied from an earlier save) is automatic too.
+      previousTaxables: [taxablePay(previousGross, moneyValue(next.unpaidLeave)), moneyValue(next.regular)],
     })
     if (Math.abs(uif - currentUif) >= 0.01) {
       next = { ...next, uif: moneyText(uif) }

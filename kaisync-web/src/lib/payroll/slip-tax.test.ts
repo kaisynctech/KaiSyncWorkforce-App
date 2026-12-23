@@ -76,3 +76,9 @@ describe('autoUif after overtime or Sunday / public holiday pay changes (23 Dec 
     expect(autoUif(95, { gross: 12116.92, taxable: 12116.92, ratePercent: 1, ceiling: 17712, fixed: 95, exempt: false, previousTaxables: [11000] })).toBe(95)
   })
 })
+
+describe('autoUif: a UIF frozen at 1% of the salary line (23 Dec 2026)', () => {
+  it('follows the pay once overtime is already saved', () => {
+    expect(autoUif(110, { gross: 12116.92, taxable: 12116.92, ratePercent: 1, ceiling: 17712, fixed: 110, exempt: false, previousTaxables: [12116.92, 11000] })).toBe(121.17)
+  })
+})
