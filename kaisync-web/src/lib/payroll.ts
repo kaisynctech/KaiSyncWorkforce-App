@@ -425,6 +425,10 @@ export type PayslipLineAmounts = {
   sundayHoliday?: import('@/lib/payroll/sunday-holiday').SundayHolidayStored | null
   /** HR typed a different UIF on this payslip: keep it as the person's fixed UIF. Otherwise it isn't stored. */
   uifTyped?: boolean
+  /** HR's own total for clocked overtime; null = the worked-out total (23 Dec 2026). */
+  overtimeOwn?: number | null
+  /** The worked-out clocked overtime, for the audit trail. */
+  overtimeWorkedOut?: number
 }
 
 /** Allowances, claims and commission on a pending payslip (Claims tab, 23 Dec 2026). The server works the payslip out again. */

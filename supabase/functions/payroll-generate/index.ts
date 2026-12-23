@@ -207,6 +207,9 @@ function totalsFromLines(raw: Record<string, unknown>, companyId?: string, emp?:
   const overtimeLateOffsetDates = Array.isArray(source.overtimeLateOffsetDates)
     ? source.overtimeLateOffsetDates.filter((day): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day))
     : undefined
+  // HR's own total for clocked overtime (Sunday / public holiday pay is added on top). Null: worked out (23 Dec 2026).
+  const ownRaw = source.overtimeOwn
+  const overtimeOwn = typeof ownRaw === 'number' && Number.isFinite(ownRaw) && ownRaw >= 0 ? Math.round(ownRaw * 100) / 100 : undefined
   const gross = Math.round((regular + overtime + bonus + incentive + refund + sumExtra(extraEarnings)) * 100) / 100
   const deductions = Math.round((uif + paye + loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100
@@ -214,6 +217,7 @@ function totalsFromLines(raw: Record<string, unknown>, companyId?: string, emp?:
     regular, overtime, bonus, incentive, refund, uif, paye, loanDeduction, loanBalance, unpaidLeave, unpaidAbsenceDates,
     ...(unpaidLeaveDays !== undefined ? { unpaidLeaveDays } : {}),
     ...(overtimeLateOffsetDates ? { overtimeLateOffsetDates } : {}),
+    ...(overtimeOwn !== undefined ? { overtimeOwn } : {}),
     extraEarnings, extraDeductions, meibcApplied: source.meibcApplied === true,
     employeeDeductionsApplied: source.employeeDeductionsApplied === true,
   }
@@ -259,7 +263,8 @@ function payeFromCurrentTables(
   }
 ) {
   // Sunday / public holiday pay is inside the overtime line, so a saved line follows its change.
-  const overtime = typed.overtime > 0
+  // A typed overtime line, or HR's own overtime total (even R0), is kept; it follows Sunday / public holiday pay.
+  const overtime = typed.overtime > 0 || typeof typed.saved.overtimeOwn === 'number'
     ? Math.round(Math.max(0, typed.overtime + (opts?.sundayHolidayDelta ?? 0)) * 100) / 100
     : Math.round(Math.max(0, engineOvertime) * 100) / 100
   // Allowances, claims and commission sit in extra income (ids 'pi:…'); they follow the payslip's pay items.
@@ -1155,7 +1160,7 @@ async function handleGenerate(
       const fresh = {
         ...priorSlip.payslip_lines,
         overtime: 0, bonus: 0, refund: 0, unpaidLeave: 0, unpaidLeaveDays: 0,
-        unpaidAbsenceDates: [], overtimeLateOffsetDates: [],
+        unpaidAbsenceDates: [], overtimeLateOffsetDates: [], overtimeOwn: null,
       }
       carried = payeFromCurrentTables(totalsFromLines(fresh, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
         uifRatePercent: settings.uif_rate_percent,
@@ -1457,7 +1462,20 @@ async function handleSaveLines(
   const keptOffset = !Array.isArray(body.lines.overtimeLateOffsetDates) && Array.isArray(existingOffset)
     ? existingOffset.filter((day): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day))
     : null
-  const savedLines = keptOffset ? { ...totals.saved, overtimeLateOffsetDates: keptOffset } : totals.saved
+  const offsetLines = keptOffset ? { ...totals.saved, overtimeLateOffsetDates: keptOffset } : totals.saved
+  // HR's own overtime total: kept when a save does not send it (23 Dec 2026).
+  const sentOwn = Object.prototype.hasOwnProperty.call(body.lines, 'overtimeOwn')
+  const oldOwn = typeof existingLines?.overtimeOwn === 'number' ? Math.round(Number(existingLines.overtimeOwn) * 100) / 100 : null
+  const savedLines = !sentOwn && oldOwn !== null ? { ...offsetLines, overtimeOwn: oldOwn } : offsetLines
+  const newOwn = typeof (savedLines as { overtimeOwn?: number }).overtimeOwn === 'number' ? (savedLines as { overtimeOwn: number }).overtimeOwn : null
+  const workedOutRaw = Number((body.lines as Record<string, unknown>).overtimeWorkedOut)
+  const workedOut = Number.isFinite(workedOutRaw) && workedOutRaw >= 0 ? workedOutRaw : null
+  const randText = (n: number) => `R${n.toFixed(2)}`
+  const ownNote = newOwn !== oldOwn
+    ? (newOwn !== null
+        ? ` Own overtime total ${randText(newOwn)}${workedOut !== null ? ` (worked out ${randText(workedOut)})` : ''}`
+        : ` Overtime put back to the worked-out total${workedOut !== null ? ` ${randText(workedOut)}` : ''}`)
+    : ''
 
   const daily = Number(emp?.daily_rate) || 0
   const hourly = Number(emp?.hourly_rate) || 0
@@ -1515,7 +1533,7 @@ async function handleSaveLines(
         ...priorAudit,
         {
           action: 'amounts updated',
-          detail: `Payslip amounts edited by user ${actorUserId}. absence pay ${body.overrides?.waivePenalties ? 'on' : 'off'}`,
+          detail: `Payslip amounts edited by user ${actorUserId}. absence pay ${body.overrides?.waivePenalties ? 'on' : 'off'}${ownNote ? `.${ownNote}` : ''}`,
           at: new Date().toISOString(),
         },
       ],

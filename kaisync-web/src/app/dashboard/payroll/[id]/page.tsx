@@ -402,6 +402,13 @@ export default function PayslipDetailPage() {
   const shSavedKey = useRef<string | null>(null)
   // HR typed a different UIF on this payslip: only then is it kept as the person's fixed UIF (23 Dec 2026).
   const uifTypedRef = useRef(false)
+  // HR's own total for clocked overtime (null: the worked-out total is used). Sunday / public holiday pay is added on top (23 Dec 2026).
+  const [overtimeOwn, setOvertimeOwn] = useState<number | null>(null)
+  const [overtimeOwnText, setOvertimeOwnText] = useState('')
+  const overtimeOwnRef = useRef<number | null>(null)
+  const overtimeOwnSaved = useRef<number | null>(null)
+  const overtimeBeforeEdit = useRef<string | null>(null)
+  const overtimeWorkedOutRef = useRef(0)
   const shSavedTotal = useRef(0)
   const shStoredRef = useRef<SundayHolidayStored | null>(null)
   const [daysLoading, setDaysLoading] = useState(false)
@@ -958,6 +965,12 @@ export default function PayslipDetailPage() {
     setUnpaidAbsenceDates(absenceExplicit.current ? (savedDates as unknown[]).filter((day): day is string => typeof day === 'string') : [])
     const savedOffset = (savedLines as { overtimeLateOffsetDates?: unknown } | null)?.overtimeLateOffsetDates
     setOvertimeLateOffsetDates(Array.isArray(savedOffset) ? (savedOffset as unknown[]).filter((day): day is string => typeof day === 'string') : [])
+    const savedOwn = (savedLines as { overtimeOwn?: unknown } | null)?.overtimeOwn
+    const ownNow = typeof savedOwn === 'number' && Number.isFinite(savedOwn) && savedOwn >= 0 ? Math.round(savedOwn * 100) / 100 : null
+    overtimeOwnRef.current = ownNow
+    overtimeOwnSaved.current = ownNow
+    setOvertimeOwn(ownNow)
+    setOvertimeOwnText(ownNow === null ? '' : moneyText(ownNow))
 
     setLoading(false)
   }
@@ -1302,12 +1315,15 @@ export default function PayslipDetailPage() {
       employeeDeductionsApplied: true,
       ...(shReady ? { sundayHoliday: shStoredRef.current } : {}),
       uifTyped: uifTypedRef.current,
+      overtimeOwn: overtimeOwnRef.current,
+      overtimeWorkedOut: overtimeWorkedOutRef.current,
     }, {
       payFullBaseSalary: flags?.payFull ?? payFullSalary,
       waivePenalties: flags?.waive ?? waivePenalties,
     })
     setBusy(false)
     if (result.ok) uifTypedRef.current = false
+    if (result.ok) overtimeOwnSaved.current = overtimeOwnRef.current
     if (result.ok && shReady) {
       shSavedKey.current = sundayHolidayKey(shStoredRef.current?.days ?? [])
       shSavedTotal.current = shStoredRef.current?.total ?? 0
@@ -1373,11 +1389,13 @@ export default function PayslipDetailPage() {
     const shTotal = shStored?.total ?? 0
     const shKey = sundayHolidayKey(shStored?.days ?? [])
     const shChanged = shKey !== shSavedKey.current
-    const targetOvertime = Math.round((otAmount + shTotal) * 100) / 100
+    // HR's own overtime total, when she typed one, replaces the worked-out clocked overtime.
+    const own = overtimeOwn
+    const targetOvertime = Math.round(((own ?? otAmount) + shTotal) * 100) / 100
     const offsetKey = [...overtimeLateOffsetDates].sort().join(',')
     // Unpaid leave in the key: changing it works PAYE and UIF out again (23 Dec 2026).
     const piNow = payItemsRef.current
-    const syncKey = `${payment.id}|${otAmount}|${offsetKey}|${lines.unpaidLeave}|${shKey}|${piNow ? `${piNow.totals.amount}:${piNow.totals.taxable}:${piNow.totals.commission}` : ''}`
+    const syncKey = `${payment.id}|${otAmount}|${offsetKey}|${lines.unpaidLeave}|${shKey}|${own ?? ''}|${piNow ? `${piNow.totals.amount}:${piNow.totals.taxable}:${piNow.totals.commission}` : ''}`
     const offsetChangedPay = Math.abs(hours - rawHours) >= 0.005
     if (autoApplied.current === syncKey) return
     const saved = (payment as EmployeePayment & { payslip_lines?: Partial<PayslipLineAmounts> | null }).payslip_lines
@@ -1393,10 +1411,11 @@ export default function PayslipDetailPage() {
       }
     }
     const shMoved = Math.abs(shSavedTotal.current - shTotal) >= 0.005
-    if ((targetOvertime > 0 || offsetChangedPay || shMoved) && Math.abs(moneyValue(next.overtime) - targetOvertime) >= 0.01) {
+    if ((targetOvertime > 0 || offsetChangedPay || shMoved || own !== null) && Math.abs(moneyValue(next.overtime) - targetOvertime) >= 0.01) {
       next = { ...next, overtime: moneyText(targetOvertime) }
       changed = true
     }
+    if (own !== overtimeOwnSaved.current) changed = true
     if (shChanged) changed = true
     const gross = moneyValue(next.regular) + moneyValue(next.overtime) + moneyValue(next.bonus) + moneyValue(next.incentive) + moneyValue(next.refund) + sumExtra(extraRef.current.earnings)
     // PAYE and UIF are on pay after unpaid leave (23 Dec 2026).
@@ -1459,7 +1478,7 @@ export default function PayslipDetailPage() {
     if (!changed && !offsetPersisted) return
     setLines(next)
     void saveLines(next, { unpaidAbsenceDates: dates, overtimeLateOffsetDates, waive: dates.length === 0 })
-  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling, shReady, shOverrides, shHolidays, shSettings, shPerson, hourlyRateText, payItems])
+  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling, shReady, shOverrides, shHolidays, shSettings, shPerson, hourlyRateText, payItems, overtimeOwn])
 
   async function downloadPdf() {
     if (!payment) return
@@ -1609,6 +1628,15 @@ export default function PayslipDetailPage() {
   )
   const overtimeLinePay = (hours: number) => Math.round(hours * overtimeHourlyRate * 100) / 100
   const overtimeTotalPay = Math.round(overtimeRows.reduce((sum, row) => sum + overtimeLinePay(payableHours(row)), 0) * 100) / 100
+  overtimeWorkedOutRef.current = overtimeTotalPay
+
+  /** HR's own overtime total (null: back to the worked-out total). The page works the payslip out again and saves. */
+  function applyOvertimeOwn(value: number | null) {
+    const v = value === null ? null : Math.round(Math.max(0, value) * 100) / 100
+    overtimeOwnRef.current = v
+    setOvertimeOwnText(v === null ? '' : moneyText(v))
+    setOvertimeOwn(v)
+  }
   const overtimeCalculation = (row: PunchSessionRow) => {
     const payable = payableHours(row)
     const amount = overtimeLinePay(payable)
@@ -1671,8 +1699,19 @@ export default function PayslipDetailPage() {
             min="0"
             step="0.01"
             value={lines[key]}
+            onFocus={() => { if (key === 'overtime') overtimeBeforeEdit.current = lines.overtime }}
             onChange={e => setLines(current => ({ ...current, [key]: e.target.value }))}
             onBlur={e => {
+              if (key === 'overtime') {
+                // Typing the Overtime line sets HR's own overtime total (Sunday / public holiday pay stays on top).
+                const typed = moneyValue(e.target.value)
+                const before = overtimeBeforeEdit.current ?? lines.overtime
+                overtimeBeforeEdit.current = null
+                if (Math.abs(typed - moneyValue(before)) < 0.005) { setLines(current => ({ ...current, overtime: moneyText(moneyValue(before)) })); return }
+                setLines(current => ({ ...current, overtime: before }))
+                applyOvertimeOwn(typed - (shStoredRef.current?.total ?? 0))
+                return
+              }
               const next = { ...lines, [key]: moneyText(moneyValue(e.target.value)) }
               if (key === 'uif' && Math.abs(moneyValue(next.uif) - moneyValue(lines.uif)) >= 0.005) uifTypedRef.current = true
               let deductions = extraRef.current.deductions
@@ -1917,6 +1956,43 @@ export default function PayslipDetailPage() {
                 disabled: !canEdit,
               }}
             />
+          )}
+          {!daysLoading && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1">
+              <label className="flex items-center gap-1.5 text-[12px] text-text-primary">
+                Own total
+                <span className="text-text-secondary">R</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  placeholder="Optional"
+                  value={overtimeOwnText}
+                  disabled={!canEdit}
+                  onChange={e => setOvertimeOwnText(e.target.value)}
+                  onBlur={e => {
+                    const text = e.target.value.trim()
+                    if (text === '') { if (overtimeOwn !== null) applyOvertimeOwn(null); return }
+                    const v = Math.round(Math.max(0, moneyValue(text)) * 100) / 100
+                    if (overtimeOwn !== null && Math.abs(v - overtimeOwn) < 0.005) { setOvertimeOwnText(moneyText(v)); return }
+                    applyOvertimeOwn(v)
+                  }}
+                  aria-label="Own overtime total"
+                  className="h-7 w-28 rounded-md border border-border bg-surface-elevated px-2 text-right text-[12px] text-text-primary outline-none disabled:opacity-60"
+                />
+              </label>
+              {overtimeOwn !== null && canEdit && (
+                <button type="button" onClick={() => applyOvertimeOwn(null)} className="text-[12px] text-primary hover:underline">
+                  Use worked out ({fmtR(overtimeTotalPay)})
+                </button>
+              )}
+              <span className="text-[11px] text-text-secondary">
+                {overtimeOwn !== null
+                  ? `The payslip pays ${fmtR(overtimeOwn)} overtime instead of the worked-out ${fmtR(overtimeTotalPay)}${shTotals.total > 0 ? ', plus Sunday / public holiday pay' : ''}.`
+                  : 'Leave empty to pay the worked-out total.'}
+              </span>
+            </div>
           )}
         </div>
 
