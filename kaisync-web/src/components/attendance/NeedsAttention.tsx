@@ -34,7 +34,7 @@ export type AttentionShift = {
   sunday_ot_start_time: string | null
 }
 
-type Person = { id: string; name: string; surname: string; employee_number: string | null; shift_template_id: string | null }
+type Person = { id: string; name: string; surname: string; employee_number: string | null; shift_template_id: string | null; pay_full_monthly_salary?: boolean | null }
 type Punch = { id: string; employee_id: string; type: string; date_time: string; notes: string | null; address: string | null }
 type Leave = { employee_id: string; start_date: string; end_date: string; leave_type: string | null }
 type Mark = { employee_id: string; day: string; note: string | null }
@@ -220,9 +220,11 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
   const out: Row[] = []
   for (const person of people) {
     const shift = person.shift_template_id ? shifts.get(person.shift_template_id) ?? null : null
+    // Not required to clock in (Pay full monthly salary): a missing clock-in or clock-out is nothing to fix (23 Dec 2026).
+    const noClockIn = person.pay_full_monthly_salary === true
     // Still clocked in from a day before these dates: show that day too, so it isn't missed.
     const prev = lastBefore.get(person.id)
-    if (prev && prev.type === 'in') {
+    if (prev && prev.type === 'in' && !noClockIn) {
       const d = zoned(new Date(prev.date_time), timeZone)
       out.push({ key: `${person.id}|${d.date}`, person, shift, day: d.date, kind: 'no_out', inAt: prev.date_time, outAt: null, lateMin: 0,
         detail: 'never clocked out', approval: null, claim: null, prefill: { employeeId: person.id, workDate: d.date, timeIn: clock(d.minutes), mode: 'out_only' } })
@@ -249,6 +251,7 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
         if (lv) { out.push({ ...base, kind: 'leave', detail: (lv.leave_type ?? 'leave').replace(/_/g, ' '), prefill: {} }); continue }
         if (mk) { out.push({ ...base, kind: 'off', detail: mk.note ?? 'marked off by HR', prefill: {} }); continue }
         if (!hours) continue   // not a working day for them
+        if (noClockIn) continue  // not required to clock in
         if (isToday && today.minutes < hours.start + GRACE_MIN) {
           out.push({ ...base, kind: 'not_started', detail: `shift starts ${clock(hours.start)}`, prefill: {} }); continue
         }
@@ -272,6 +275,10 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
           detail: ap.worker_time ? `forgot to clock out · says ${hhmm(ap.worker_time)}${ap.worker_reason ? `: "${ap.worker_reason}"` : ''}` : 'closed at midnight · no time given yet',
           prefill: {},
         })
+        continue
+      }
+      if (last && last.type === 'in' && noClockIn) {
+        out.push({ ...base, kind: isToday ? 'working' : 'done', outAt: null, detail: isToday ? 'clocked in' : 'no clock-out (not required to clock in)', prefill: {} })
         continue
       }
       if (last && last.type === 'in') {
@@ -333,7 +340,7 @@ export async function loadAttentionData(
   // Punches from the day before (a shift still open from then) to the day after (UTC edges).
   const since = new Date(`${addDays(from, -1)}T00:00:00Z`).toISOString()
   const until = new Date(`${addDays(to, 1)}T23:59:59Z`).toISOString()
-  const people = () => { let q = supabase.from('employees').select('id, name, surname, employee_number, shift_template_id').eq('company_id', companyId).eq('is_active', true); if (one) q = q.eq('id', one); return q }
+  const people = () => { let q = supabase.from('employees').select('id, name, surname, employee_number, shift_template_id, pay_full_monthly_salary').eq('company_id', companyId).eq('is_active', true); if (one) q = q.eq('id', one); return q }
   const punchQ = (a: number, b: number) => { let q = supabase.from('time_punches').select('id, employee_id, type, date_time, notes, address').eq('company_id', companyId).gte('date_time', since).lte('date_time', until); if (one) q = q.eq('employee_id', one); return q.order('date_time', { ascending: true }).order('id').range(a, b) }
   const leaveQ = () => { let q = supabase.from('leave_requests').select('employee_id, start_date, end_date, leave_type').eq('company_id', companyId).eq('status', 'approved').lte('start_date', to).gte('end_date', from); if (one) q = q.eq('employee_id', one); return q }
   const markQ = () => { let q = supabase.from('attendance_day_marks').select('employee_id, day, note').eq('company_id', companyId).eq('kind', 'off').gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
