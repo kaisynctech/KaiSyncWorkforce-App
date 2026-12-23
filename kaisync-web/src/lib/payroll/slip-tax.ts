@@ -1,0 +1,40 @@
+/**
+ * Payslip lines: tax on pay after unpaid leave (23 Dec 2026).
+ * Shared by the payslip screen and the payroll-generate edge function (synced to supabase/functions/_shared/payroll).
+ */
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100
+}
+
+/** Pay that PAYE, UIF, SDL and ETI are worked out on: earnings less unpaid leave. */
+export function taxablePay(gross: number, unpaidLeave: number): number {
+  return round2(Math.max(0, gross - Math.max(0, unpaidLeave)))
+}
+
+/** Employee UIF on an amount (rate in %, monthly ceiling). */
+export function uifFor(base: number, ratePercent: number, ceiling: number): number {
+  return round2(Math.min(Math.max(0, base), Math.max(0, ceiling)) * Math.max(0, ratePercent) / 100)
+}
+
+/**
+ * UIF after unpaid leave. A UIF that was worked out automatically (on gross, or on pay after unpaid leave)
+ * is replaced by UIF on pay after unpaid leave. A fixed UIF, an exempt employee, nil UIF (contractors)
+ * or a UIF a person typed is kept as it is.
+ */
+export function autoUif(current: number, o: { gross: number; taxable: number; ratePercent: number; ceiling: number; fixed: number; exempt: boolean }): number {
+  if (o.exempt || o.fixed > 0 || current <= 0) return current
+  const onGross = uifFor(o.gross, o.ratePercent, o.ceiling)
+  const onTaxable = uifFor(o.taxable, o.ratePercent, o.ceiling)
+  if (Math.abs(current - onGross) < 0.05 || Math.abs(current - onTaxable) < 0.05) return onTaxable
+  return current
+}
+
+/**
+ * The unpaid leave line holds the unpaid days from approved leave requests (plus any days HR added).
+ * When the approved unpaid days change (leave approved, cancelled or changed), the line follows by the difference.
+ */
+export function unpaidLeaveAfterLeaveChange(current: number, prevDays: number | null | undefined, newDays: number, dailyRate: number): number {
+  if (prevDays == null || !Number.isFinite(prevDays) || Math.abs(newDays - prevDays) < 0.001 || !(dailyRate > 0)) return current
+  return round2(Math.max(0, current + (newDays - prevDays) * dailyRate))
+}

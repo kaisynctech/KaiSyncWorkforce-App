@@ -403,6 +403,8 @@ export type PayslipLineAmounts = {
   loanDeduction: number
   loanBalance: number
   unpaidLeave: number
+  /** Unpaid days from approved leave that unpaidLeave holds, so the line can follow leave changes. */
+  unpaidLeaveDays?: number
   /** Absent dates in this month that are not paid. */
   unpaidAbsenceDates?: string[]
   /** Overtime days where lateness is taken off that day's overtime. */

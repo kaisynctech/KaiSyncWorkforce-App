@@ -29,6 +29,7 @@ import { prefsToSettings, withCompanyTimezone, type PayrollSettings } from '../_
 import type { AbsenceSnapshot } from '../_shared/payroll/calculator.ts'
 import { calendarMonthBounds } from '../_shared/payroll/period.ts'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } from '../_shared/payroll/sars-paye.ts'
+import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/payroll/slip-tax.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -127,6 +128,32 @@ type EmployeeDeductionFields = {
   medical_aid_deduction?: number | null
   pension_deduction?: number | null
   union_deduction?: number | null
+  uif_exempt?: boolean | null
+  uif_fixed_amount?: number | null
+  uif_rate_percent?: number | null
+  daily_rate?: number | null
+  hourly_rate?: number | null
+  daily_hours?: number | null
+}
+
+/** Day rate used for unpaid days (same as the payslip screen). */
+function dailyRateOf(emp?: EmployeeDeductionFields | null): number {
+  const daily = Number(emp?.daily_rate ?? 0)
+  if (daily > 0) return daily
+  const hours = Number(emp?.daily_hours ?? 0) > 0 ? Number(emp?.daily_hours) : 8
+  return Number(emp?.hourly_rate ?? 0) * hours
+}
+
+/** Maternity leave counts as unpaid leave when the company does not pay it (Leave settings). */
+async function loadMaternityPaid(admin: SupabaseClient, companyId: string): Promise<boolean> {
+  const { data } = await admin.from('company_settings').select('leave_settings').eq('company_id', companyId).maybeSingle()
+  const ls = (data as { leave_settings?: Record<string, unknown> | null } | null)?.leave_settings ?? null
+  return !(ls && ls.maternity_paid === false)
+}
+
+function payrollLeaveType(leaveType: string | null, maternityPaid: boolean): string {
+  const t = leaveType ?? 'Annual Leave'
+  return !maternityPaid && /maternity/i.test(t) ? 'Unpaid Leave' : t
 }
 
 /**
@@ -158,6 +185,8 @@ function totalsFromLines(raw: Record<string, unknown>, companyId?: string, emp?:
   const loanDeduction = lineAmount(source.loanDeduction)
   const loanBalance = lineAmount(source.loanBalance)
   const unpaidLeave = lineAmount(source.unpaidLeave)
+  // Unpaid days from approved leave that the unpaid leave line holds (23 Dec 2026).
+  const unpaidLeaveDays = typeof source.unpaidLeaveDays === 'number' && Number.isFinite(source.unpaidLeaveDays) ? source.unpaidLeaveDays : undefined
   const extraEarnings = parseExtraLines(source.extraEarnings)
   const extraDeductions = parseExtraLines(source.extraDeductions)
   const unpaidAbsenceDates = Array.isArray(source.unpaidAbsenceDates)
@@ -171,6 +200,7 @@ function totalsFromLines(raw: Record<string, unknown>, companyId?: string, emp?:
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100
   const saved = {
     regular, overtime, bonus, incentive, refund, uif, paye, loanDeduction, loanBalance, unpaidLeave, unpaidAbsenceDates,
+    ...(unpaidLeaveDays !== undefined ? { unpaidLeaveDays } : {}),
     ...(overtimeLateOffsetDates ? { overtimeLateOffsetDates } : {}),
     extraEarnings, extraDeductions, meibcApplied: source.meibcApplied === true,
     employeeDeductionsApplied: source.employeeDeductionsApplied === true,
@@ -199,12 +229,29 @@ function payeFromCurrentTables(
   engineOvertime: number,
   dateOfBirth: string | null,
   emp?: EmployeeDeductionFields & { medical_aid_dependants?: number | null } | null,
-  table?: TaxYearTable
+  table?: TaxYearTable,
+  opts?: {
+    uifRatePercent: number
+    uifCeiling: number
+    /** Unpaid days from approved leave this month (the engine's figure). */
+    engineUnpaidDays?: number
+    /** Unpaid days the saved line was built with, for lines saved before 23 Dec 2026. */
+    previousUnpaidDays?: number | null
+    /** PAYE is the automatic figure (carried from last month, where it was automatic). */
+    forceAutoPaye?: boolean
+  }
 ) {
   const overtime = typed.overtime > 0 ? typed.overtime : Math.round(Math.max(0, engineOvertime) * 100) / 100
   const extraEarnings = typed.saved.extraEarnings ?? []
   const extraDeductions = typed.saved.extraDeductions ?? []
   const gross = Math.round((typed.regular + overtime + typed.bonus + typed.saved.incentive + typed.saved.refund + sumExtra(extraEarnings)) * 100) / 100
+  // The unpaid leave line follows approved leave (approved, cancelled or changed since it was saved).
+  const savedDays = typeof typed.saved.unpaidLeaveDays === 'number' ? typed.saved.unpaidLeaveDays : opts?.previousUnpaidDays
+  const unpaidLeave = opts?.engineUnpaidDays !== undefined
+    ? unpaidLeaveAfterLeaveChange(typed.unpaidLeave, savedDays, opts.engineUnpaidDays, dailyRateOf(emp))
+    : typed.unpaidLeave
+  // PAYE, UIF, SDL and ETI are on pay after unpaid leave (23 Dec 2026).
+  const taxable = taxablePay(gross, unpaidLeave)
   const flatOnSavedGross = Math.round(typed.gross * 18) / 100
   const allowances = {
     retirementFundMonthly: emp?.pension_deduction ?? 0,
@@ -212,19 +259,28 @@ function payeFromCurrentTables(
     medicalAidDependants: emp?.medical_aid_dependants ?? 0,
   }
   // SARS figures for the payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026).
-  const bonus = Math.min(typed.bonus, gross)
-  const sarsPaye = calculateMonthlyPaye(gross - bonus, dateOfBirth, null, allowances, { table, bonus })
+  const bonus = Math.min(typed.bonus, taxable)
+  const sarsPaye = calculateMonthlyPaye(taxable - bonus, dateOfBirth, null, allowances, { table, bonus })
   // Automatic PAYE figures (old flat 18%, the plain tables without pension/medical aid that the
   // payslip page filled in before W5, or the bonus taxed as monthly pay before 10 Dec 2026) are
   // replaced; a PAYE a person typed is kept.
   const plainTables = calculateMonthlyPaye(gross, dateOfBirth, null, undefined, { table })
   const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, allowances, { table })
-  const automatic = Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
-    || Math.abs(typed.paye - bonusAsMonthly) < 0.05
+  // Figures worked out on gross before 23 Dec 2026 (unpaid leave not taken off) are automatic too.
+  const sarsOnGross = calculateMonthlyPaye(gross - Math.min(typed.bonus, gross), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, gross) })
+  const automatic = Boolean(opts?.forceAutoPaye) || Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
+    || Math.abs(typed.paye - bonusAsMonthly) < 0.05 || Math.abs(typed.paye - sarsOnGross) < 0.05 || Math.abs(typed.paye - sarsPaye) < 0.05
   const paye = automatic ? sarsPaye : typed.paye
-  const deductions = Math.round((typed.uif + paye + typed.loanDeduction + typed.unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
+  const uifRate = Number(emp?.uif_rate_percent ?? 0) > 0 ? Number(emp?.uif_rate_percent) : (opts?.uifRatePercent ?? 1)
+  const uif = opts
+    ? autoUif(typed.uif, { gross, taxable, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt) })
+    : typed.uif
+  const deductions = Math.round((uif + paye + typed.loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100
-  const saved = { ...typed.saved, overtime, paye }
+  const saved = {
+    ...typed.saved, overtime, paye, uif, unpaidLeave,
+    ...(opts?.engineUnpaidDays !== undefined ? { unpaidLeaveDays: opts.engineUnpaidDays } : {}),
+  }
   const earnings = [
     { label: 'Regular Earnings', amount: typed.regular },
     { label: 'Overtime', amount: overtime },
@@ -234,13 +290,13 @@ function payeFromCurrentTables(
     ...extraEarnings.map(line => ({ label: line.label, amount: line.amount })),
   ].filter(line => line.amount > 0)
   const deductionLines = [
-    { label: 'UIF', amount: typed.uif },
+    { label: 'UIF', amount: uif },
     { label: 'PAYE', amount: paye },
     { label: 'Loan Deduction', amount: typed.loanDeduction },
-    { label: 'Unpaid Leave', amount: typed.unpaidLeave },
+    { label: 'Unpaid Leave', amount: unpaidLeave },
     ...extraDeductions.map(line => ({ label: line.label, amount: line.amount })),
   ].filter(line => line.amount > 0)
-  return { saved, gross, deductions, net, regular: typed.regular, overtime, bonus: typed.bonus, paye, loanDeduction: typed.loanDeduction, earnings, deductionLines }
+  return { saved, gross, deductions, net, regular: typed.regular, overtime, bonus: typed.bonus, paye, autoPaye: sarsPaye, uif, loanDeduction: typed.loanDeduction, earnings, deductionLines }
 }
 
 function hasPayRate(emp: EmployeeRow): boolean {
@@ -584,6 +640,7 @@ async function handleGenerate(
     bonus_note: string | null
     payslip_lines: Record<string, unknown> | null
     audit_log: unknown
+    unpaid_leave_days: number | null
   }
   type PriorSlip = { employee_id: string; period_start: string; payslip_lines: Record<string, unknown> | null; pay_full_base_salary: boolean | null; waive_penalties: boolean | null }
   type LeaveRow = { employee_id: string; leave_type: string | null; start_date: string; end_date: string; total_days: number | null; half_day_start: boolean | null; half_day_end: boolean | null }
@@ -595,6 +652,7 @@ async function handleGenerate(
   const { data: taxRows } = await admin.from('payroll_tax_years').select('*')
   const taxYears = ((taxRows ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
   const publicHolidays = await loadPublicHolidays(admin, periodStart, periodEnd)
+  const maternityPaid = await loadMaternityPaid(admin, companyId)
 
   const year = periodStart.slice(0, 4)
   const priorFrom = `${Number(year) - 2}${periodStart.slice(4)}`
@@ -603,7 +661,7 @@ async function handleGenerate(
   try {
     ;[existing, punchRows, leaveRows, salaryRows, ytdRows, absenceRows, priorRows] = await Promise.all([
       fetchForIds<ExistingPay>(ids, part => (from, to) => admin.from('payment_approvals')
-        .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log')
+        .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log, unpaid_leave_days')
         .eq('company_id', companyId).in('employee_id', part)
         .gte('period_start', periodStart).lte('period_start', periodEnd).neq('status', 'rejected')
         .order('id').range(from, to)),
@@ -673,7 +731,7 @@ async function handleGenerate(
     if (existingPay && existingPay.status !== 'pending') { skipped++; continue }
 
     const leaveRecords: LeaveSnapshot[] = (leaveBy.get(raw.id) ?? []).map(row => ({
-      leaveType: row.leave_type ?? 'Annual Leave',
+      leaveType: payrollLeaveType(row.leave_type, maternityPaid),
       startDate: row.start_date,
       endDate: row.end_date,
       halfDayStart: Boolean(row.half_day_start),
@@ -754,7 +812,12 @@ async function handleGenerate(
     if (existingPay) {
       const priorAudit = Array.isArray(existingPay.audit_log) ? existingPay.audit_log : []
       const typed = existingPay.payslip_lines && typeof existingPay.payslip_lines === 'object'
-        ? payeFromCurrentTables(totalsFromLines(existingPay.payslip_lines, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears))
+        ? payeFromCurrentTables(totalsFromLines(existingPay.payslip_lines, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+            uifRatePercent: settings.uif_rate_percent,
+            uifCeiling: settings.uif_ceiling_monthly,
+            engineUnpaidDays: slip.unpaid_leave_days,
+            previousUnpaidDays: existingPay.unpaid_leave_days ?? 0,
+          })
         : null
       const patch = {
         ...figures,
@@ -788,9 +851,26 @@ async function handleGenerate(
     }
 
     const priorSlip = priorBy.get(raw.id)
-    const carried = priorSlip?.payslip_lines && typeof priorSlip.payslip_lines === 'object'
-      ? totalsFromLines(priorSlip.payslip_lines, companyId, raw)
-      : null
+    // Last month's lines carry over, except amounts for that month only: overtime, bonus, refund and
+    // unpaid leave start again (23 Dec 2026). PAYE and UIF are worked out again when they were automatic.
+    let carried: ReturnType<typeof payeFromCurrentTables> | null = null
+    if (priorSlip?.payslip_lines && typeof priorSlip.payslip_lines === 'object') {
+      const priorTyped = totalsFromLines(priorSlip.payslip_lines, companyId, raw)
+      const priorCheck = payeFromCurrentTables(priorTyped, priorTyped.overtime, raw.date_of_birth ?? null, raw, taxTableFor(priorSlip.period_start, taxYears))
+      const priorPayeAutomatic = priorCheck.paye !== priorTyped.paye || Math.abs(priorTyped.paye - priorCheck.autoPaye) < 0.05
+      const fresh = {
+        ...priorSlip.payslip_lines,
+        overtime: 0, bonus: 0, refund: 0, unpaidLeave: 0, unpaidLeaveDays: 0,
+        unpaidAbsenceDates: [], overtimeLateOffsetDates: [],
+      }
+      carried = payeFromCurrentTables(totalsFromLines(fresh, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+        uifRatePercent: settings.uif_rate_percent,
+        uifCeiling: settings.uif_ceiling_monthly,
+        engineUnpaidDays: slip.unpaid_leave_days,
+        previousUnpaidDays: 0,
+        forceAutoPaye: priorPayeAutomatic,
+      })
+    }
     inserts.push({
       name: who,
       row: {
@@ -898,7 +978,8 @@ async function handleRecalculate(
   const { data: taxRows } = await admin.from('payroll_tax_years').select('*')
   const taxYears = ((taxRows ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
   const publicHolidays = await loadPublicHolidays(admin, payment.period_start, payment.period_end)
-  const [leaveRecords, salaryHistory, ytdPrior, absences, templates] = await Promise.all([
+  const maternityPaid = await loadMaternityPaid(admin, companyId)
+  const [leaveRecordsRaw, salaryHistory, ytdPrior, absences, templates] = await Promise.all([
     loadLeaveRecordsInPeriod(admin, companyId, payment.employee_id, payment.period_start, payment.period_end),
     loadSalaryHistory(admin, companyId, payment.employee_id),
     loadYtdPrior(admin, companyId, payment.employee_id, payment.period_start),
@@ -906,6 +987,7 @@ async function handleRecalculate(
     loadShiftTemplates(admin, companyId),
   ])
 
+  const leaveRecords = leaveRecordsRaw.map(l => ({ ...l, leaveType: payrollLeaveType(l.leaveType, maternityPaid) }))
   const overrides = body.overrides ?? {}
   const mergedOverrides: PayslipOverrides = {
     payFullBaseSalary: overrides.payFullBaseSalary ?? payment.pay_full_base_salary ?? false,

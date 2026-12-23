@@ -4,7 +4,8 @@
 
 export const LEAVE_TYPES = [
   { key: 'Annual Leave', label: 'Annual Leave', annualDays: 15, color: '#3B82F6', icon: 'beach_access' },
-  { key: 'Sick Leave', label: 'Sick Leave', annualDays: 10, color: '#22C55E', icon: 'local_hospital' },
+  // Sick leave: days per 3-year cycle on a 5-day week (BCEA s22: 6 weeks of work days).
+  { key: 'Sick Leave', label: 'Sick Leave', annualDays: 30, color: '#22C55E', icon: 'local_hospital' },
   { key: 'Family Responsibility', label: 'Family Responsibility', annualDays: 3, color: '#A855F7', icon: 'family_restroom' },
   { key: 'Maternity Leave', label: 'Maternity Leave', annualDays: 60, color: '#EC4899', icon: 'pregnant_woman' },
   { key: 'Paternity Leave', label: 'Paternity Leave', annualDays: 10, color: '#0EA5E9', icon: 'child_friendly' },

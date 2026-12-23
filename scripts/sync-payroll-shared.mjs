@@ -30,6 +30,7 @@ const PAYROLL_FILES = [
   'calculator.ts',
   'sessions-from-punches.ts',
   'bank-export.ts',
+  'slip-tax.ts',
 ]
 
 const LIB_FILES = ['punch-session.ts', 'timezone.ts']

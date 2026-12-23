@@ -31,6 +31,7 @@ import { StepUpDialog } from '@/components/step-up-dialog'
 import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
+import { autoUif, taxablePay } from '@/lib/payroll/slip-tax'
 import { computeLeaveSummary, type LeaveSummary } from '@/lib/leave-policy'
 import { loadPayrollSettings } from '@/lib/payroll-settings'
 import { SHIFT_TEMPLATE_NAMED_SELECT } from '@/lib/shift-template-schedule'
@@ -1126,6 +1127,7 @@ export default function PayslipDetailPage() {
       loanDeduction: moneyValue(next.loanDeduction),
       loanBalance: moneyValue(next.loanBalance),
       unpaidLeave: moneyValue(next.unpaidLeave),
+      unpaidLeaveDays: Number((payment as { unpaid_leave_days?: number | null }).unpaid_leave_days ?? 0),
       unpaidAbsenceDates: flags?.unpaidAbsenceDates ?? unpaidAbsenceDates,
       overtimeLateOffsetDates: flags?.overtimeLateOffsetDates ?? overtimeLateOffsetDates,
       extraEarnings: extra.earnings,
@@ -1190,7 +1192,8 @@ export default function PayslipDetailPage() {
     ), 0)
     const otAmount = hours > 0 && rate > 0 ? Math.round(hours * rate * 100) / 100 : 0
     const offsetKey = [...overtimeLateOffsetDates].sort().join(',')
-    const syncKey = `${payment.id}|${otAmount}|${offsetKey}`
+    // Unpaid leave in the key: changing it works PAYE and UIF out again (23 Dec 2026).
+    const syncKey = `${payment.id}|${otAmount}|${offsetKey}|${lines.unpaidLeave}`
     const offsetChangedPay = Math.abs(hours - rawHours) >= 0.005
     if (autoApplied.current === syncKey) return
     const saved = (payment as EmployeePayment & { payslip_lines?: Partial<PayslipLineAmounts> | null }).payslip_lines
@@ -1210,10 +1213,15 @@ export default function PayslipDetailPage() {
       changed = true
     }
     const gross = moneyValue(next.regular) + moneyValue(next.overtime) + moneyValue(next.bonus) + moneyValue(next.incentive) + moneyValue(next.refund) + sumExtra(extraRef.current.earnings)
+    // PAYE and UIF are on pay after unpaid leave (23 Dec 2026).
+    const taxable = taxablePay(gross, moneyValue(next.unpaidLeave))
     // SARS figures for this payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026).
     const table = taxTableFor(payment.period_end, taxYears)
-    const bonus = Math.min(moneyValue(next.bonus), gross)
-    const paye = calculateMonthlyPaye(gross - bonus, dateOfBirth, null, payeAllowances, { table, bonus })
+    const bonus = Math.min(moneyValue(next.bonus), taxable)
+    const paye = calculateMonthlyPaye(taxable - bonus, dateOfBirth, null, payeAllowances, { table, bonus })
+    // PAYE worked out on gross before 23 Dec 2026 (unpaid leave not taken off) is automatic too.
+    const grossBonus = Math.min(moneyValue(next.bonus), gross)
+    const payeOnGross = calculateMonthlyPaye(gross - grossBonus, dateOfBirth, null, payeAllowances, { table, bonus: grossBonus })
     const currentPaye = moneyValue(next.paye)
     const flatEighteen = Math.round(gross * 0.18 * 100) / 100
     const previousGross = gross - moneyValue(next.overtime) + moneyValue(lines.overtime)
@@ -1225,6 +1233,7 @@ export default function PayslipDetailPage() {
     // an automatic figure, not one a person typed.
     const plainTables = calculateMonthlyPaye(gross, dateOfBirth, null, undefined, { table })
     const automatic = saved == null
+      || Math.abs(currentPaye - payeOnGross) < 0.05
       || Math.abs(currentPaye - flatEighteen) < 0.05
       || Math.abs(currentPaye - previousSars) < 0.05
       || Math.abs(currentPaye - plainTables) < 0.05
@@ -1233,12 +1242,25 @@ export default function PayslipDetailPage() {
       next = { ...next, paye: moneyText(paye) }
       changed = true
     }
-    const offsetPersisted = Boolean(autoApplied.current?.startsWith(`${payment.id}|`) && !autoApplied.current.endsWith(`|${offsetKey}`))
+    // UIF on pay after unpaid leave, unless it is fixed, exempt or typed by a person.
+    const currentUif = moneyValue(next.uif)
+    const uif = autoUif(currentUif, {
+      gross, taxable,
+      ratePercent: personPay.uif_rate_percent > 0 ? personPay.uif_rate_percent : uifRate,
+      ceiling: uifCeiling,
+      fixed: personPay.uif_fixed_amount,
+      exempt: personPay.uif_exempt,
+    })
+    if (Math.abs(uif - currentUif) >= 0.01) {
+      next = { ...next, uif: moneyText(uif) }
+      changed = true
+    }
+    const offsetPersisted = Boolean(autoApplied.current?.startsWith(`${payment.id}|`) && autoApplied.current.split('|')[2] !== offsetKey)
     autoApplied.current = syncKey
     if (!changed && !offsetPersisted) return
     setLines(next)
     void saveLines(next, { unpaidAbsenceDates: dates, overtimeLateOffsetDates, waive: dates.length === 0 })
-  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties])
+  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling])
 
   async function downloadPdf() {
     if (!payment) return

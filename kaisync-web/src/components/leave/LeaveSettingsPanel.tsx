@@ -78,6 +78,8 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
   const [types, setTypes] = useState<TypeRow[]>([])
   const [newType, setNewType] = useState('')
   const [accrual, setAccrual] = useState<'upfront' | 'monthly'>('upfront')
+  const [newStarter, setNewStarter] = useState<'prorata' | 'full'>('prorata')
+  const [maternityPaid, setMaternityPaid] = useState(true)
   const [allowNegative, setAllowNegative] = useState(false)
   const [showBalances, setShowBalances] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -100,6 +102,8 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     const rules = (s.leave_rules && typeof s.leave_rules === 'object' ? s.leave_rules : {}) as Record<string, { carry_max?: number | null; carry_expire_months?: number | null }>
     const ruleOf = (k: string) => ({ carry: rules[k]?.carry_max != null ? String(rules[k]!.carry_max) : '', months: rules[k]?.carry_expire_months != null ? String(rules[k]!.carry_expire_months) : '' })
     setAccrual(s.accrual_mode === 'monthly' ? 'monthly' : 'upfront')
+    setNewStarter(s.new_starter_mode === 'full' ? 'full' : 'prorata')
+    setMaternityPaid(s.maternity_paid !== false)
     setAllowNegative(s.allow_negative === true)
     setShowBalances(s.show_balances_to_employees !== false)
     const builtIn = leaveEntitlementFields().map(f => {
@@ -135,6 +139,8 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
     }
     patch.leave_rules = rules
     patch.accrual_mode = accrual
+    patch.new_starter_mode = newStarter
+    patch.maternity_paid = maternityPaid
     patch.allow_negative = allowNegative
     patch.min_notice_days = 0
     patch.show_balances_to_employees = showBalances
@@ -291,12 +297,12 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
       <div className={card}>
         <div className={head}>
           <p className="text-[13px] font-semibold text-text-primary">Leave types</p>
-          <p className="text-[12px] text-text-secondary">Days per year for everyone. One person can still be changed under Leave balances. Switched-off types can&apos;t be applied for.</p>
+          <p className="text-[12px] text-text-secondary">Days for someone who works 5 days a week. Each person&apos;s days follow their work week (6 days: × 1.2, 4 days: × 0.8) and never go below the law (BCEA): annual leave 3 weeks of work days (15 on a 5-day week, 18 on 6), sick leave 6 weeks of work days every 3 years from the start date (30 on a 5-day week; 1 day per 26 worked in the first 6 months), family responsibility 3 days a year after 4 months for people working 4 or more days a week. One person can still be changed under Leave balances. Switched-off types can&apos;t be applied for.</p>
         </div>
         <table className="w-full">
           <thead><tr className="border-b border-divider bg-surface-elevated">
             <th className="text-left px-4 py-2 text-[11px] font-semibold text-text-secondary">Leave type</th>
-            <th className="text-right px-4 py-2 text-[11px] font-semibold text-text-secondary">Days per year</th>
+            <th className="text-right px-4 py-2 text-[11px] font-semibold text-text-secondary">Days (5-day week)</th>
             <th className="text-right px-4 py-2 text-[11px] font-semibold text-text-secondary">Carry over (max days)</th>
             <th className="text-right px-4 py-2 text-[11px] font-semibold text-text-secondary">Carried days expire after</th>
             <th className="text-left px-4 py-2 text-[11px] font-semibold text-text-secondary">On</th>
@@ -306,7 +312,7 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
             {types.map((t, i) => (
               <tr key={t.key} className="border-b border-divider last:border-0">
                 <td className="px-4 py-1.5 text-[13px] font-medium text-text-primary">{t.label}
-                  {!t.custom && <span className="ml-2 text-[11px] text-text-secondary font-normal">default {LEAVE_TYPES.find(x => x.key === t.key)?.annualDays}</span>}</td>
+                  {!t.custom && <span className="ml-2 text-[11px] text-text-secondary font-normal">default {LEAVE_TYPES.find(x => x.key === t.key)?.annualDays}{t.key === 'Sick Leave' ? ' per 3 years' : ' a year'}</span>}</td>
                 <td className="px-4 py-1.5 text-right">
                   <input type="number" min="0" max="366" step="1" value={t.days} className={`${box} w-20 text-right`}
                     onChange={e => setTypes(types.map((x, j) => (j === i ? { ...x, days: e.target.value } : x)))} />
@@ -341,9 +347,33 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
         </div>
         <div className="p-4 flex flex-wrap gap-3">
           <label className={radio(accrual === 'upfront')}><input type="radio" checked={accrual === 'upfront'} onChange={() => setAccrual('upfront')} className="mt-1" />
-            <span><span className="block text-[13px] font-semibold">All at the start of the leave year</span><span className="text-[11px] text-text-secondary">New starters get the share of the year that is left</span></span></label>
+            <span><span className="block text-[13px] font-semibold">All at the start of the leave year</span><span className="text-[11px] text-text-secondary">New starters: see below</span></span></label>
           <label className={radio(accrual === 'monthly')}><input type="radio" checked={accrual === 'monthly'} onChange={() => setAccrual('monthly')} className="mt-1" />
             <span><span className="block text-[13px] font-semibold">Monthly</span><span className="text-[11px] text-text-secondary">Days per year ÷ 12 for each full month (15 days = 1.25 a month)</span></span></label>
+        </div>
+        {accrual === 'upfront' && (
+          <div className="px-4 pb-4">
+            <p className="text-[12px] font-semibold text-text-primary mb-2">Someone who starts during the leave year gets</p>
+            <div className="flex flex-wrap gap-3">
+              <label className={radio(newStarter === 'prorata')}><input type="radio" checked={newStarter === 'prorata'} onChange={() => setNewStarter('prorata')} className="mt-1" />
+                <span><span className="block text-[13px] font-semibold">The part of the year that is left</span><span className="text-[11px] text-text-secondary">Starts 1 July: half the year&apos;s days</span></span></label>
+              <label className={radio(newStarter === 'full')}><input type="radio" checked={newStarter === 'full'} onChange={() => setNewStarter('full')} className="mt-1" />
+                <span><span className="block text-[13px] font-semibold">The full year&apos;s days</span><span className="text-[11px] text-text-secondary">Starts 1 July: all the year&apos;s days</span></span></label>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className={card}>
+        <div className={head}>
+          <p className="text-[13px] font-semibold text-text-primary">Maternity leave pay</p>
+          <p className="text-[12px] text-text-secondary">The law gives maternity leave but does not make the company pay it; an employee who is not paid can claim from UIF.</p>
+        </div>
+        <div className="p-4 flex flex-wrap gap-3">
+          <label className={radio(maternityPaid)}><input type="radio" checked={maternityPaid} onChange={() => setMaternityPaid(true)} className="mt-1" />
+            <span><span className="block text-[13px] font-semibold">Paid by the company</span><span className="text-[11px] text-text-secondary">Payroll pays maternity leave days</span></span></label>
+          <label className={radio(!maternityPaid)}><input type="radio" checked={!maternityPaid} onChange={() => setMaternityPaid(false)} className="mt-1" />
+            <span><span className="block text-[13px] font-semibold">Unpaid</span><span className="text-[11px] text-text-secondary">Payroll takes maternity leave days off as unpaid leave</span></span></label>
         </div>
       </div>
 
