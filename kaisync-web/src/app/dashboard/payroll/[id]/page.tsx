@@ -1202,10 +1202,19 @@ export default function PayslipDetailPage() {
     if (!payment) return []
     const basis = String((payment as { pay_basis?: string | null }).pay_basis ?? '').toLowerCase()
     const payBasis: 'monthly_salary' | 'hourly' | 'daily' = basis.includes('hour') ? 'hourly' : basis.includes('daily') ? 'daily' : 'monthly_salary'
-    const hourly = moneyValue(hourlyRateText)
-    const daily = dailyRateNow()
+    // The same rates as the payroll function (calculator resolveHourlyRate), unrounded, so the screen and
+    // the server always work out the same cents (23 Dec 2026).
     const dailyHours = personPay.daily_hours > 0 ? personPay.daily_hours : 8
     const workDaysWeekly = personPay.work_days_weekly > 0 ? personPay.work_days_weekly : 5
+    const hourly = personPay.hourly_rate > 0 ? personPay.hourly_rate
+      : personPay.daily_rate > 0 ? personPay.daily_rate / dailyHours
+      : personPay.monthly_salary > 0 ? personPay.monthly_salary / ((workDaysWeekly * 52) / 12) / dailyHours
+      : moneyValue(hourlyRateText)
+    const daily = personPay.daily_rate > 0 ? personPay.daily_rate : hourly * dailyHours
+    const factor = personPay.overtime_rate > 0 ? personPay.overtime_rate : otMultiplier
+    const shownOtRate = moneyValue(overtimeRateText)
+    // A custom overtime rate typed on the payslip is what overtime is paid at; otherwise the exact factor rate.
+    const otRate = Math.abs(shownOtRate - Math.round(hourly * factor * 100) / 100) < 0.01 ? hourly * factor : shownOtRate
     const workDays = days
       .filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen)
       .map(day => ({
@@ -1218,7 +1227,7 @@ export default function PayslipDetailPage() {
       dailyRate: daily,
       hourlyRate: hourly,
       dailyHours,
-      overtimeHourlyRate: moneyValue(overtimeRateText),
+      overtimeHourlyRate: otRate,
       workDaysWeekly,
       worksSundays: shPerson.worksSundays,
       annualEarnings: annualEarningsOf({ payBasis, monthlySalary: personPay.monthly_salary, dailyRate: daily, hourlyRate: hourly, dailyHours, workDaysWeekly }),
