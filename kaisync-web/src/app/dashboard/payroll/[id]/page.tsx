@@ -408,6 +408,8 @@ export default function PayslipDetailPage() {
   const overtimeOwnRef = useRef<number | null>(null)
   const overtimeOwnSaved = useRef<number | null>(null)
   const overtimeBeforeEdit = useRef<string | null>(null)
+  // Saved before 23 Dec 2026 (no own-total key): an Overtime line that is not the worked-out total becomes the own total.
+  const overtimeLegacy = useRef(false)
   const overtimeWorkedOutRef = useRef(0)
   const shSavedTotal = useRef(0)
   const shStoredRef = useRef<SundayHolidayStored | null>(null)
@@ -969,6 +971,7 @@ export default function PayslipDetailPage() {
     const ownNow = typeof savedOwn === 'number' && Number.isFinite(savedOwn) && savedOwn >= 0 ? Math.round(savedOwn * 100) / 100 : null
     overtimeOwnRef.current = ownNow
     overtimeOwnSaved.current = ownNow
+    overtimeLegacy.current = Boolean(savedLines && typeof savedLines === 'object' && !Object.prototype.hasOwnProperty.call(savedLines, 'overtimeOwn'))
     setOvertimeOwn(ownNow)
     setOvertimeOwnText(ownNow === null ? '' : moneyText(ownNow))
 
@@ -1390,7 +1393,19 @@ export default function PayslipDetailPage() {
     const shKey = sundayHolidayKey(shStored?.days ?? [])
     const shChanged = shKey !== shSavedKey.current
     // HR's own overtime total, when she typed one, replaces the worked-out clocked overtime.
-    const own = overtimeOwn
+    let own = overtimeOwn
+    let legacySave = false
+    if (overtimeLegacy.current) {
+      overtimeLegacy.current = false
+      legacySave = true
+      const savedOt = moneyValue(lines.overtime)
+      if (savedOt > 0 && Math.abs(savedOt - Math.round((otAmount + shTotal) * 100) / 100) >= 0.01) {
+        own = Math.round(Math.max(0, savedOt - shTotal) * 100) / 100
+        overtimeOwnRef.current = own
+        setOvertimeOwn(own)
+        setOvertimeOwnText(moneyText(own))
+      }
+    }
     const targetOvertime = Math.round(((own ?? otAmount) + shTotal) * 100) / 100
     const offsetKey = [...overtimeLateOffsetDates].sort().join(',')
     // Unpaid leave in the key: changing it works PAYE and UIF out again (23 Dec 2026).
@@ -1411,13 +1426,13 @@ export default function PayslipDetailPage() {
       }
     }
     const shMoved = Math.abs(shSavedTotal.current - shTotal) >= 0.005
-    // Own total set, or just put back to the worked-out total: the Overtime line follows.
+    // The Overtime line is the own total (+ Sunday / public holiday pay) or the worked-out total, also when that is R0.
     const ownMoved = own !== overtimeOwnSaved.current
-    if ((targetOvertime > 0 || offsetChangedPay || shMoved || own !== null || ownMoved) && Math.abs(moneyValue(next.overtime) - targetOvertime) >= 0.01) {
+    if (Math.abs(moneyValue(next.overtime) - targetOvertime) >= 0.01) {
       next = { ...next, overtime: moneyText(targetOvertime) }
       changed = true
     }
-    if (ownMoved) changed = true
+    if (ownMoved || legacySave) changed = true
     if (shChanged) changed = true
     const gross = moneyValue(next.regular) + moneyValue(next.overtime) + moneyValue(next.bonus) + moneyValue(next.incentive) + moneyValue(next.refund) + sumExtra(extraRef.current.earnings)
     // PAYE and UIF are on pay after unpaid leave (23 Dec 2026).

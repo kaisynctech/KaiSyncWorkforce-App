@@ -50,7 +50,7 @@ function json(body: unknown, status = 200) {
 }
 
 const EMP_SELECT =
-  'id, name, surname, is_active, monthly_salary, hourly_rate, daily_rate, daily_hours, pay_by_hour, pay_basis, uif_exempt, paye_rate_percent, paye_fixed_amount, uif_rate_percent, uif_fixed_amount, medical_aid_deduction, medical_aid_dependants, pension_deduction, union_deduction, department, cost_center, branch, worker_type, shift_template_id, bank_name, bank_account, bank_branch_code, employment_date, termination_date, date_of_birth, tax_directive_rate_percent, pay_full_monthly_salary, overtime_rate, work_days_weekly, account_type, tax_number, sunday_holiday_rule, sunday_holiday_agreement, sunday_holiday_agreement_sunday, sunday_holiday_agreement_holiday'
+  'id, name, surname, is_active, monthly_salary, hourly_rate, daily_rate, daily_hours, pay_by_hour, pay_basis, uif_exempt, paye_rate_percent, paye_fixed_amount, uif_rate_percent, uif_fixed_amount, medical_aid_deduction, medical_aid_dependants, pension_deduction, union_deduction, department, cost_center, branch, worker_type, shift_template_id, bank_name, bank_account, bank_branch_code, employment_date, termination_date, date_of_birth, tax_directive_rate_percent, pay_full_monthly_salary, overtime_rate, overtime_hourly_rate, work_days_weekly, account_type, tax_number, sunday_holiday_rule, sunday_holiday_agreement, sunday_holiday_agreement_sunday, sunday_holiday_agreement_holiday'
 
 type EmployeeRow = EngineEmployee & {
   is_active: boolean
@@ -208,8 +208,11 @@ function totalsFromLines(raw: Record<string, unknown>, companyId?: string, emp?:
     ? source.overtimeLateOffsetDates.filter((day): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day))
     : undefined
   // HR's own total for clocked overtime (Sunday / public holiday pay is added on top). Null: worked out (23 Dec 2026).
+  // A saved null means the line follows the worked-out total; no key at all is a payslip saved before 23 Dec 2026.
   const ownRaw = source.overtimeOwn
-  const overtimeOwn = typeof ownRaw === 'number' && Number.isFinite(ownRaw) && ownRaw >= 0 ? Math.round(ownRaw * 100) / 100 : undefined
+  const overtimeOwn: number | null | undefined = typeof ownRaw === 'number' && Number.isFinite(ownRaw) && ownRaw >= 0
+    ? Math.round(ownRaw * 100) / 100
+    : Object.prototype.hasOwnProperty.call(source, 'overtimeOwn') ? null : undefined
   const gross = Math.round((regular + overtime + bonus + incentive + refund + sumExtra(extraEarnings)) * 100) / 100
   const deductions = Math.round((uif + paye + loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100
@@ -239,6 +242,25 @@ function totalsFromLines(raw: Record<string, unknown>, companyId?: string, emp?:
   return { saved, gross, deductions, net, regular, overtime, bonus, paye, loanDeduction, earnings, deductionLines, uif, unpaidLeave }
 }
 
+/**
+ * The worked-out Overtime line, the way the payslip screen works it out (23 Dec 2026): overtime hours x the person's
+ * own overtime rate when HR set one (else the engine's hourly rate x multiplier), plus Sunday / public holiday pay.
+ * known=false when lateness is taken off the overtime on the payslip: only the screen knows that figure.
+ */
+function workedOutOvertime(
+  raw: { overtime_hourly_rate?: number | string | null },
+  slip: { overtime_pay: number; overtime_hours?: number | null; sunday_holiday?: { total?: number } | null },
+  lines: Record<string, unknown> | null,
+): { amount: number; known: boolean; sundayHoliday: number } {
+  const sh = Math.round((Number(slip.sunday_holiday?.total ?? 0) || 0) * 100) / 100
+  const offsets = lines?.overtimeLateOffsetDates
+  if (Array.isArray(offsets) && offsets.length > 0) return { amount: slip.overtime_pay, known: false, sundayHoliday: sh }
+  const ownRate = Number(raw.overtime_hourly_rate)
+  const hours = Number(slip.overtime_hours ?? 0) || 0
+  if (!(ownRate > 0)) return { amount: slip.overtime_pay, known: true, sundayHoliday: sh }
+  return { amount: Math.round((Math.round(hours * ownRate * 100) / 100 + sh) * 100) / 100, known: true, sundayHoliday: sh }
+}
+
 /** A saved PAYE figure that is still 18% of gross is the old flat rate, not the SARS tables. */
 function payeFromCurrentTables(
   typed: ReturnType<typeof totalsFromLines>,
@@ -257,16 +279,37 @@ function payeFromCurrentTables(
     forceAutoPaye?: boolean
     /** Sunday / public holiday pay now minus what the saved overtime line holds (23 Dec 2026). */
     sundayHolidayDelta?: number
+    /** Sunday / public holiday pay now (own overtime total + this = the Overtime line). */
+    sundayHolidayNow?: number
+    /** Keep the saved Overtime line as it is (worked-out total not known here, e.g. lateness taken off on the payslip). */
+    keepOvertime?: boolean
     /** Allowances, claims and commission on the payslip now, and the ones the saved lines were made with. */
     payItems?: PayItems | null
     previousPayItems?: PayItems | null
   }
 ) {
   // Sunday / public holiday pay is inside the overtime line, so a saved line follows its change.
-  // A typed overtime line, or HR's own overtime total (even R0), is kept; it follows Sunday / public holiday pay.
-  const overtime = typed.overtime > 0 || typeof typed.saved.overtimeOwn === 'number'
-    ? Math.round(Math.max(0, typed.overtime + (opts?.sundayHolidayDelta ?? 0)) * 100) / 100
-    : Math.round(Math.max(0, engineOvertime) * 100) / 100
+  // Overtime line (23 Dec 2026): HR's own total (+ Sunday / public holiday pay) when there is one, else the worked-out
+  // total, also when that drops to R0. A payslip saved before then (no own-total key) with an amount that is not the
+  // worked-out one keeps it as its own total, so nothing a person typed is lost.
+  const kept = Math.round(Math.max(0, typed.overtime + (opts?.sundayHolidayDelta ?? 0)) * 100) / 100
+  const workedOut = Math.round(Math.max(0, engineOvertime) * 100) / 100
+  const savedOwn = typed.saved.overtimeOwn
+  const shNow = opts?.sundayHolidayNow
+  let overtime: number
+  let overtimeOwn: number | null | undefined = savedOwn
+  if (typeof savedOwn === 'number') {
+    overtime = shNow !== undefined ? Math.round((savedOwn + shNow) * 100) / 100 : kept
+  } else if (opts?.keepOvertime) {
+    overtime = kept
+  } else if (savedOwn === null) {
+    overtime = workedOut
+  } else if (typed.overtime > 0 && Math.abs(kept - workedOut) >= 0.01) {
+    overtime = kept
+    if (shNow !== undefined) overtimeOwn = Math.round(Math.max(0, kept - shNow) * 100) / 100
+  } else {
+    overtime = typed.overtime > 0 ? kept : workedOut
+  }
   // Allowances, claims and commission sit in extra income (ids 'pi:…'); they follow the payslip's pay items.
   const extraEarnings = opts && 'payItems' in opts ? mergePayItemLines(typed.saved.extraEarnings ?? [], opts.payItems ?? null) : (typed.saved.extraEarnings ?? [])
   const extraDeductions = typed.saved.extraDeductions ?? []
@@ -324,6 +367,7 @@ function payeFromCurrentTables(
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100
   const saved = {
     ...typed.saved, overtime, paye, uif, unpaidLeave, extraEarnings,
+    ...(overtimeOwn !== undefined ? { overtimeOwn } : {}),
     ...(opts?.engineUnpaidDays !== undefined ? { unpaidLeaveDays: opts.engineUnpaidDays } : {}),
   }
   const earnings = [
@@ -832,7 +876,7 @@ function linesWithPayItems(lines: Record<string, unknown>, items: PayItems | nul
 function linesFromSlip(slip: { regular_pay: number; overtime_pay: number; unpaid_leave_days?: number; deductions_breakdown: { label: string; amount: number }[] }): Record<string, unknown> {
   const pick = (label: string) => (slip.deductions_breakdown ?? []).filter(d => d.label.trim().toLowerCase().startsWith(label)).reduce((s, d) => s + Number(d.amount || 0), 0)
   return {
-    regular: slip.regular_pay, overtime: slip.overtime_pay, bonus: 0, incentive: 0, refund: 0,
+    regular: slip.regular_pay, overtime: slip.overtime_pay, overtimeOwn: null, bonus: 0, incentive: 0, refund: 0,
     uif: pick('uif'), paye: pick('paye'), loanDeduction: 0, loanBalance: 0, unpaidLeave: pick('unpaid leave'),
     unpaidLeaveDays: Number(slip.unpaid_leave_days ?? 0), extraEarnings: [], extraDeductions: [],
   }
@@ -1098,8 +1142,11 @@ async function handleGenerate(
       const slipItems = payCtx ? payItemsFor(payCtx, raw, existingPay.id, existingPay.pay_items) : undefined
       const hasLines = Boolean(existingPay.payslip_lines && typeof existingPay.payslip_lines === 'object')
       const baseLines = hasLines ? existingPay.payslip_lines as Record<string, unknown> : (slipItems ? linesFromSlip(slip) : null)
+      const otNow = workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, baseLines)
       const typed = baseLines
-        ? payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+        ? payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), otNow.amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+            sundayHolidayNow: otNow.sundayHoliday,
+            keepOvertime: !otNow.known,
             uifRatePercent: settings.uif_rate_percent,
             uifCeiling: settings.uif_ceiling_monthly,
             engineUnpaidDays: slip.unpaid_leave_days,
@@ -1162,7 +1209,7 @@ async function handleGenerate(
         overtime: 0, bonus: 0, refund: 0, unpaidLeave: 0, unpaidLeaveDays: 0,
         unpaidAbsenceDates: [], overtimeLateOffsetDates: [], overtimeOwn: null,
       }
-      carried = payeFromCurrentTables(totalsFromLines(fresh, companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+      carried = payeFromCurrentTables(totalsFromLines(fresh, companyId, raw), workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, null).amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
         uifRatePercent: settings.uif_rate_percent,
         uifCeiling: settings.uif_ceiling_monthly,
         engineUnpaidDays: slip.unpaid_leave_days,
@@ -1172,7 +1219,7 @@ async function handleGenerate(
       })
     } else if (newItems) {
       // No earlier payslip: lines from the engine's figures, with the allowances, claims and commission added.
-      carried = payeFromCurrentTables(totalsFromLines(linesFromSlip(slip), companyId, raw), slip.overtime_pay, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+      carried = payeFromCurrentTables(totalsFromLines(linesFromSlip(slip), companyId, raw), workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, null).amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
         uifRatePercent: settings.uif_rate_percent,
         uifCeiling: settings.uif_ceiling_monthly,
         engineUnpaidDays: slip.unpaid_leave_days,
