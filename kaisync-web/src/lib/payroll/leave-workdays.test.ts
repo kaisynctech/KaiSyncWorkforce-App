@@ -164,3 +164,30 @@ describe('without a holiday list', () => {
     expect(slip!.earnings_breakdown.some(e => e.label.startsWith('Public holidays'))).toBe(false)
   })
 })
+
+describe('fixed UIF equal to the normal UIF on full pay', () => {
+  it('is worked out on pay after unpaid leave (engine)', () => {
+    const slip = calculatePayslip({
+      employee: { ...base, monthly_salary: 13500, work_days_weekly: 5, uif_fixed_amount: 135, daily_rate: 623.56 },
+      settings,
+      punches: [],
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      leaveRecords: [leave('Unpaid Leave', '2026-11-02', '2026-11-02', 1)],
+      publicHolidays: [],
+    })
+    expect(slip!.deductions_breakdown.find(d => d.label === 'UIF')?.amount).toBe(128.76)
+  })
+  it('a different fixed UIF set by HR is kept', () => {
+    const slip = calculatePayslip({
+      employee: { ...base, monthly_salary: 13500, work_days_weekly: 5, uif_fixed_amount: 100, daily_rate: 623.56 },
+      settings,
+      punches: [],
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      leaveRecords: [leave('Unpaid Leave', '2026-11-02', '2026-11-02', 1)],
+      publicHolidays: [],
+    })
+    expect(slip!.deductions_breakdown.find(d => d.label === 'UIF')?.amount).toBe(100)
+  })
+})

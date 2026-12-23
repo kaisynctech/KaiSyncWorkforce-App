@@ -24,9 +24,18 @@ describe('tax on pay after unpaid leave', () => {
   it('keeps a typed, fixed, exempt or nil UIF', () => {
     const o = { gross: 13500, taxable: 12876.44, ratePercent: 1, ceiling: 17712, fixed: 0, exempt: false }
     expect(autoUif(150, o)).toBe(150)
-    expect(autoUif(135, { ...o, fixed: 135 })).toBe(135)
+    expect(autoUif(150, { ...o, fixed: 150 })).toBe(150)
     expect(autoUif(0, { ...o, exempt: true })).toBe(0)
     expect(autoUif(0, o)).toBe(0)
+  })
+})
+
+describe('fixed UIF copied from a saved payslip', () => {
+  it('Vanessa: fixed R135 = 1% of R13 500 is automatic, so unpaid leave lowers it to R128.76', () => {
+    expect(autoUif(135, { gross: 13500, taxable: 12876.44, ratePercent: 1, ceiling: 17712, fixed: 135, exempt: false })).toBe(128.76)
+  })
+  it('a fixed UIF HR set to something else stays', () => {
+    expect(autoUif(100, { gross: 13500, taxable: 12876.44, ratePercent: 1, ceiling: 17712, fixed: 100, exempt: false })).toBe(100)
   })
 })
 

@@ -467,19 +467,22 @@ function addStatutoryDeductions(
   periodFactor: number,
   overrides: PayslipOverridesInput,
   periodEnd: ISODate,
-  bonusAmount: number
+  bonusAmount: number,
+  /** Pay before unpaid leave, to recognise a fixed UIF that is just the normal UIF on it. */
+  fullGrossPay: number = grossPay
 ): void {
   if (!emp.uifExempt && grossPay > 0 && policy.statutory.uifEnabled) {
     let uif: number | null = null
-    if (emp.uifFixedAmount > 0) {
+    const ratePercent = emp.uifRatePercent && emp.uifRatePercent > 0 ? emp.uifRatePercent : policy.statutory.uifRatePercent
+    const ceiling = policy.statutory.uifCeilingMonthly * periodFactor
+    // A fixed UIF that is just the normal UIF on the full month's pay was copied from a saved payslip, not set
+    // by HR: it is worked out again, so unpaid leave lowers it (23 Dec 2026).
+    const autoOnFullPay = ratePercent > 0 ? round2((Math.min(Math.max(fullGrossPay, grossPay), ceiling) * ratePercent) / 100) : NaN
+    if (emp.uifFixedAmount > 0 && !(Math.abs(emp.uifFixedAmount - autoOnFullPay) < 0.05)) {
       uif = emp.uifFixedAmount
-    } else {
-      const ratePercent = emp.uifRatePercent && emp.uifRatePercent > 0 ? emp.uifRatePercent : policy.statutory.uifRatePercent
-      if (ratePercent > 0) {
-        const ceiling = policy.statutory.uifCeilingMonthly * periodFactor
-        const uifBase = Math.min(grossPay, ceiling)
-        uif = round2((uifBase * ratePercent) / 100)
-      }
+    } else if (ratePercent > 0) {
+      const uifBase = Math.min(grossPay, ceiling)
+      uif = round2((uifBase * ratePercent) / 100)
     }
     if (uif != null && uif > 0) deductions.push({ label: 'UIF', amount: uif })
   }
@@ -680,7 +683,7 @@ export function calculate(input: CalculationInput): CalculationResult | null {
         ? monthlySalaryFactor(input.periodStart, input.periodEnd, emp.employmentDate, emp.terminationDate)
         : periodDays / daysInMonth(year, month)
     // UIF and PAYE are worked out on pay after unpaid leave.
-    addStatutoryDeductions(deductions, policy, emp, Math.max(0, grossPay - unpaidLeaveDeduction), statutoryFactor, overrides, input.periodEnd, bonusAmount)
+    addStatutoryDeductions(deductions, policy, emp, Math.max(0, grossPay - unpaidLeaveDeduction), statutoryFactor, overrides, input.periodEnd, bonusAmount, grossPay)
   }
 
   // Money is stored and shown in cents. Lines are rounded first so totals add up exactly.
