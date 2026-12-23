@@ -1442,6 +1442,12 @@ export default function PayslipDetailPage() {
     const previousGross = gross - moneyValue(next.overtime) + moneyValue(lines.overtime)
     const previousBonus = Math.min(moneyValue(lines.bonus), previousGross)
     const previousSars = calculateMonthlyPaye(previousGross - previousBonus, dateOfBirth, null, payeAllowances, { table, bonus: previousBonus })
+    // The same on the pay this payslip is taxed on before the overtime change: after unpaid leave and without the
+    // untaxed part of allowances and claims (23 Dec 2026). Without it PAYE stayed put when overtime changed.
+    const previousTaxable = taxablePay(previousGross, moneyValue(next.unpaidLeave))
+    const previousPayeBase = payeBaseWith(previousTaxable, piNow)
+    const previousBaseBonus = Math.min(moneyValue(lines.bonus), previousPayeBase)
+    const previousSarsOnBase = calculateMonthlyPaye(previousPayeBase - previousBaseBonus, dateOfBirth, null, payeAllowances, { table, bonus: previousBaseBonus })
     // Before 10 Dec 2026 the bonus was taxed as monthly pay: that figure is automatic too.
     const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, payeAllowances, { table })
     // The plain tables without pension/medical aid is what this page filled in before W5, so it is
@@ -1452,6 +1458,7 @@ export default function PayslipDetailPage() {
       || Math.abs(currentPaye - payeOnPrevious) < 0.05
       || Math.abs(currentPaye - flatEighteen) < 0.05
       || Math.abs(currentPaye - previousSars) < 0.05
+      || Math.abs(currentPaye - previousSarsOnBase) < 0.05
       || Math.abs(currentPaye - plainTables) < 0.05
       || Math.abs(currentPaye - bonusAsMonthly) < 0.05
     if (automatic && Math.abs(paye - currentPaye) >= 0.01) {
@@ -1469,7 +1476,7 @@ export default function PayslipDetailPage() {
       previousTaxable: prevTaxable,
       // UIF worked out on the pay before overtime / Sunday and public holiday pay changed is automatic too.
       // A UIF frozen at 1% of the salary line (copied from an earlier save) is automatic too.
-      previousTaxables: [taxablePay(previousGross, moneyValue(next.unpaidLeave)), moneyValue(next.regular), taxable],
+      previousTaxables: [previousTaxable, uifBaseWith(previousTaxable, piNow), moneyValue(next.regular), taxable],
     })
     if (Math.abs(uif - currentUif) >= 0.01) {
       next = { ...next, uif: moneyText(uif) }
