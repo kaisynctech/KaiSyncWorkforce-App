@@ -277,9 +277,12 @@ function payeFromCurrentTables(
   // And figures worked out on the pay before the unpaid leave line followed a leave change.
   const prevTaxable = taxablePay(gross, typed.unpaidLeave)
   const sarsOnPrevious = calculateMonthlyPaye(prevTaxable - Math.min(typed.bonus, prevTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, prevTaxable) })
+  // And the PAYE the saved lines had before overtime / Sunday and public holiday pay changed here (23 Dec 2026).
+  const savedTaxable = taxablePay(typed.gross, typed.unpaidLeave)
+  const sarsOnSaved = calculateMonthlyPaye(savedTaxable - Math.min(typed.bonus, savedTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, savedTaxable) })
   const automatic = Boolean(opts?.forceAutoPaye) || Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
     || Math.abs(typed.paye - bonusAsMonthly) < 0.05 || Math.abs(typed.paye - sarsOnGross) < 0.05 || Math.abs(typed.paye - sarsPaye) < 0.05
-    || Math.abs(typed.paye - sarsOnPrevious) < 0.05
+    || Math.abs(typed.paye - sarsOnPrevious) < 0.05 || Math.abs(typed.paye - sarsOnSaved) < 0.05
   const paye = automatic ? sarsPaye : typed.paye
   const uifRate = Number(emp?.uif_rate_percent ?? 0) > 0 ? Number(emp?.uif_rate_percent) : (opts?.uifRatePercent ?? 1)
   const uif = opts
