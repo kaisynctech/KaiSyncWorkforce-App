@@ -12,6 +12,8 @@ import type { PayrollLineItem } from './types.ts'
 import {
   buildPolicyFromSettings,
   calculate,
+  resolveHourlyRate,
+  resolvePayBasis,
   sumPunchHours,
   type AbsenceSnapshot,
   type EmployeeSnapshot,
@@ -23,6 +25,16 @@ import type { YtdTotals } from './irp5.ts'
 import type { TaxYearTable } from './sars-paye.ts'
 import type { SalaryHistoryEntry } from './salary-resolver.ts'
 import { buildTemplateAwareSessions } from './sessions-from-punches.ts'
+import { resolveAsOf } from './salary-resolver.ts'
+import {
+  annualEarningsOf,
+  storeSundayHoliday,
+  sundayHolidayRows,
+  type SundayHolidayCompanySettings,
+  type SundayHolidayOverride,
+  type SundayHolidayRule,
+  type SundayHolidayStored,
+} from './sunday-holiday.ts'
 import type { ShiftTemplateLike } from './punch-session.ts'
 
 export type { LeaveSnapshot, PunchLike, SalaryHistoryEntry, ShiftTemplateLike }
@@ -59,6 +71,11 @@ export type EngineEmployee = {
   overtime_rate?: number | null
   work_days_weekly?: number | null
   shift_template_id?: string | null
+  /** Sunday / public holiday rule (BCEA s16, s18): company | senior_manager | agreement. */
+  sunday_holiday_rule?: string | null
+  sunday_holiday_agreement?: string | null
+  sunday_holiday_agreement_sunday?: number | null
+  sunday_holiday_agreement_holiday?: number | null
 }
 
 export type PayslipOverrides = {
@@ -95,6 +112,8 @@ export type EnginePayslip = {
   policy_snapshot: Record<string, unknown>
   ytd_json: { gross_pay: number; paye: number; uif: number; net_pay: number }
   audit_log: { action: string; detail: string | null; at: string }[]
+  /** Sunday / public holiday days worked (pay is inside overtime_pay); null when there are none. */
+  sunday_holiday: SundayHolidayStored | null
 }
 
 export { sumPunchHours }
@@ -164,6 +183,12 @@ export function calculatePayslip(input: {
   taxYears?: TaxYearTable[] | null
   /** South African public holidays in the period (sa_public_holidays: the Act's days, Sunday->Monday, declared days). */
   publicHolidays?: string[] | null
+  /** Names of those holidays by date, for the payslip. */
+  publicHolidayNames?: Record<string, string> | null
+  /** Sunday / public holiday pay setting (company). Omit to leave Sunday / public holiday work out. */
+  sundayHoliday?: SundayHolidayCompanySettings | null
+  /** HR's amounts and reasons already on this payslip, kept when it is worked out again. */
+  sundayHolidayOverrides?: SundayHolidayOverride[] | null
 }): EnginePayslip | null {
   const emp = input.employee
   const settings = input.settings
@@ -192,6 +217,45 @@ export function calculatePayslip(input: {
     },
   )
   const otMultiplier = settings.overtime_multiplier > 0 ? settings.overtime_multiplier : 1.5
+
+  // Sunday / public holiday work (BCEA s16, s18), 23 Dec 2026: a top-up on what the payslip already
+  // pays for that day, paid inside Overtime. Same working-out as the payslip screen.
+  let sundayHoliday: SundayHolidayStored | null = null
+  if (input.sundayHoliday) {
+    const asOf = resolveAsOf(snapshot.monthlySalary, snapshot.hourlyRate, snapshot.dailyRate, input.periodEnd, input.salaryHistory ?? null)
+    const resolvedEmp = { ...snapshot, monthlySalary: asOf.monthlySalary, hourlyRate: asOf.hourlyRate, dailyRate: asOf.dailyRate }
+    const payBasis = resolvePayBasis(resolvedEmp, policy)
+    const hourly = resolveHourlyRate(resolvedEmp, dailyHours)
+    const daily = resolvedEmp.dailyRate > 0 ? resolvedEmp.dailyRate : hourly * dailyHours
+    const factor = resolvedEmp.overtimeRate > 0 ? resolvedEmp.overtimeRate : otMultiplier
+    const allowOt = payBasis !== 'monthly_salary' || policy.allowOvertimeForSalary
+    const workDaysWeekly = resolvedEmp.workDaysWeekly > 0 ? resolvedEmp.workDaysWeekly : 5
+    const tpl = input.shiftTemplate as (ShiftTemplateLike & { sunday_start_time?: string | null; sunday_end_time?: string | null }) | null | undefined
+    const names = new Map<string, string>()
+    for (const day of policy.publicHolidays) names.set(day, input.publicHolidayNames?.[day] ?? 'Public holiday')
+    const rule: SundayHolidayRule = emp.sunday_holiday_rule === 'senior_manager' || emp.sunday_holiday_rule === 'agreement' ? emp.sunday_holiday_rule : 'company'
+    const rows = sundayHolidayRows(
+      sessions.map(s => ({ date: s.date, regularHours: s.regularHours, overtimeHours: allowOt ? s.overtimeHours : 0 })),
+      {
+        payBasis,
+        dailyRate: daily,
+        hourlyRate: hourly,
+        dailyHours,
+        overtimeHourlyRate: hourly * factor,
+        workDaysWeekly,
+        worksSundays: workDaysWeekly >= 7 || Boolean(tpl?.sunday_start_time && tpl?.sunday_end_time),
+        annualEarnings: annualEarningsOf({ payBasis, monthlySalary: resolvedEmp.monthlySalary, dailyRate: daily, hourlyRate: hourly, dailyHours, workDaysWeekly }),
+        rule,
+        agreementName: emp.sunday_holiday_agreement ?? null,
+        agreementSundayRate: emp.sunday_holiday_agreement_sunday ?? null,
+        agreementHolidayRate: emp.sunday_holiday_agreement_holiday ?? null,
+      },
+      input.sundayHoliday,
+      names,
+      input.sundayHolidayOverrides ?? [],
+    )
+    sundayHoliday = rows.length > 0 ? storeSundayHoliday(rows) : null
+  }
 
   const priorYtd: YtdTotals = {
     gross_pay: input.ytdPrior?.gross_pay ?? 0,
@@ -233,6 +297,7 @@ export function calculatePayslip(input: {
       ? { paidDays: input.paidLeaveDays ?? 0, unpaidDays: input.unpaidLeaveDays ?? 0 }
       : undefined,
     absentDaysOverride: absences.length > 0 ? undefined : (input.absentDays ?? 0),
+    sundayHolidayPay: sundayHoliday?.total ?? 0,
   })
 
   if (!result) return null
@@ -282,6 +347,7 @@ export function calculatePayslip(input: {
       uif: ytd.uif,
       net_pay: ytd.net_pay,
     },
+    sunday_holiday: sundayHoliday,
     audit_log: [
       {
         action: 'calculated',

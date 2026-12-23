@@ -16,7 +16,7 @@ import { listExtraBranchIds } from '@/lib/employee-branches'
 import { getEmployee } from '@/lib/employees'
 import EditEmployeePage from './edit/page'
 import { assessPayrollReadiness } from '@/lib/payroll-readiness'
-import { downloadPayslipTemplatePdf, imageUrlToDataUrl } from '@/lib/payslip-pdf'
+import { downloadPayslipTemplatePdf, imageUrlToDataUrl, sundayHolidayHoursOf } from '@/lib/payslip-pdf'
 import { companyLetterhead } from '@/lib/letterhead'
 import type { Employee, LeaveRequest, TimePunch } from '@/types/database'
 
@@ -863,6 +863,7 @@ function EmployeePayslips({ employee }: { employee: Employee }) {
       overtimeFactor: Number(employee.overtime_rate) > 0 ? Number(employee.overtime_rate) : 1.5,
       regular: amount('regular', row.regular_pay),
       overtime: amount('overtime', row.overtime_pay),
+      sundayHolidayHours: sundayHolidayHoursOf(lines),
       bonus: amount('bonus', row.bonus_amount),
       incentive: amount('incentive', 0),
       refund: amount('refund', 0),

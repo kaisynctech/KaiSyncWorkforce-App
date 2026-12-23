@@ -88,6 +88,12 @@ export default function EditEmployeePage({
   const [etiConnected, setEtiConnected] = useState(false)
   const [etiDomestic, setEtiDomestic] = useState(false)
   const [etiInitial, setEtiInitial] = useState('false|false')
+  // Sunday / public holiday pay rule (BCEA s16, s18), 23 Dec 2026.
+  const [shRule, setShRule] = useState<'company' | 'senior_manager' | 'agreement'>('company')
+  const [shAgreement, setShAgreement] = useState('')
+  const [shSunday, setShSunday] = useState('')
+  const [shHoliday, setShHoliday] = useState('')
+  const [shInitial, setShInitial] = useState('company|||')
   const [etiStatus, setEtiStatus] = useState<string | null>(null)
   const [payFullMonthlySalary, setPayFullMonthlySalary] = useState(false)
   const [medicalAid, setMedicalAid] = useState('')
@@ -191,6 +197,16 @@ export default function EditEmployeePage({
       setEtiConnected(Boolean(eti.eti_connected_person))
       setEtiDomestic(Boolean(eti.eti_domestic_worker))
       setEtiInitial(`${Boolean(eti.eti_connected_person)}|${Boolean(eti.eti_domestic_worker)}`)
+      const sh = emp as Employee & { sunday_holiday_rule?: string | null; sunday_holiday_agreement?: string | null; sunday_holiday_agreement_sunday?: number | null; sunday_holiday_agreement_holiday?: number | null }
+      const rule = sh.sunday_holiday_rule === 'senior_manager' || sh.sunday_holiday_rule === 'agreement' ? sh.sunday_holiday_rule : 'company'
+      const agreement = sh.sunday_holiday_agreement ?? ''
+      const sun = sh.sunday_holiday_agreement_sunday != null ? String(sh.sunday_holiday_agreement_sunday) : ''
+      const hol = sh.sunday_holiday_agreement_holiday != null ? String(sh.sunday_holiday_agreement_holiday) : ''
+      setShRule(rule)
+      setShAgreement(agreement)
+      setShSunday(sun)
+      setShHoliday(hol)
+      setShInitial(`${rule}|${agreement}|${sun}|${hol}`)
       const { data: last } = await supabase.from('payment_approvals').select('eti_note, eti_amount, period_end')
         .eq('employee_id', id).order('period_end', { ascending: false }).limit(1).maybeSingle()
       const l = last as { eti_note: string | null; eti_amount: number | null; period_end: string } | null
@@ -238,6 +254,14 @@ export default function EditEmployeePage({
     if (rateProblem) {
       setError(rateProblem)
       return
+    }
+    if (shRule === 'agreement') {
+      const sun = Number(shSunday)
+      const hol = Number(shHoliday)
+      if (!shAgreement.trim() || !shSunday.trim() || !shHoliday.trim() || !(sun >= 0 && sun <= 5) || !(hol >= 0 && hol <= 5)) {
+        setError('Pay rules: give the agreement name and its Sunday and public holiday rates (0 to 5).')
+        return
+      }
     }
     setSaving(true)
     setError(null)
@@ -297,6 +321,16 @@ export default function EditEmployeePage({
     if (`${etiConnected}|${etiDomestic}` !== etiInitial) {
       const { error: etiError } = await supabase.rpc('hr_set_employee_eti' as never, { p_employee_id: id, p_connected: etiConnected, p_domestic: etiDomestic } as never)
       if (etiError) { setSaving(false); setError(`Profile saved. ETI settings were not saved: ${etiError.message}`); return }
+    }
+    if (`${shRule}|${shAgreement}|${shSunday}|${shHoliday}` !== shInitial) {
+      const { error: shError } = await supabase.rpc('hr_set_employee_sunday_holiday' as never, {
+        p_employee_id: id,
+        p_rule: shRule,
+        p_agreement: shRule === 'agreement' ? shAgreement.trim() : null,
+        p_sunday: shRule === 'agreement' ? Number(shSunday) : null,
+        p_holiday: shRule === 'agreement' ? Number(shHoliday) : null,
+      } as never)
+      if (shError) { setSaving(false); setError(`Profile saved. Pay rules were not saved: ${shError.message}`); return }
     }
     void refreshCurrentPendingPayslip(supabase, companyId, id)
 
@@ -636,6 +670,32 @@ export default function EditEmployeePage({
             <p className="text-[14px] font-medium text-text-primary">Domestic worker (no ETI)</p>
             <Toggle checked={etiDomestic} onChange={setEtiDomestic} label="Domestic worker" />
           </div>
+          <p className="text-[11px] font-semibold text-text-secondary tracking-wider uppercase pt-1">Pay rules · Sunday and public holiday work</p>
+          <p className="text-[12px] text-text-secondary -mt-1">
+            Only change this when the law gives a different rule for this person. Whether they normally work Sundays comes from their schedule.
+          </p>
+          <FormField label="Rule">
+            <select value={shRule} onChange={e => setShRule(e.target.value as 'company' | 'senior_manager' | 'agreement')} className={entryClass}>
+              <option value="company">Company setting (the law by default)</option>
+              <option value="senior_manager">Senior manager (BCEA s6 – no Sunday / public holiday rules)</option>
+              <option value="agreement">Bargaining council / sectoral agreement</option>
+            </select>
+          </FormField>
+          {shRule === 'agreement' && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="col-span-2">
+                <FormField label="Agreement name">
+                  <input type="text" value={shAgreement} onChange={e => setShAgreement(e.target.value)} placeholder="e.g. MEIBC Main Agreement" className={entryClass} />
+                </FormField>
+              </div>
+              <FormField label="Sunday rate (×)" hint="Hours × hourly rate × this rate">
+                <input type="number" value={shSunday} onChange={e => setShSunday(e.target.value)} placeholder="2" step="0.25" min="0" max="5" className={entryClass} />
+              </FormField>
+              <FormField label="Public holiday rate (×)" hint="Hours × hourly rate × this rate">
+                <input type="number" value={shHoliday} onChange={e => setShHoliday(e.target.value)} placeholder="2" step="0.25" min="0" max="5" className={entryClass} />
+              </FormField>
+            </div>
+          )}
           <p className="text-[11px] font-semibold text-text-secondary tracking-wider uppercase pt-1">Monthly deductions (R)</p>
           <div className="grid grid-cols-2 gap-3">
             <FormField label="Medical aid">

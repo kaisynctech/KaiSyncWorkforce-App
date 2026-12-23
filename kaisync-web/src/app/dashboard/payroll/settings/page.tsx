@@ -187,6 +187,49 @@ export default function PayrollSettingsPage() {
         </div>
 
         <div className="card p-4">
+          <p className="section-label">SUNDAY AND PUBLIC HOLIDAY WORK</p>
+          <p className="text-[12px] text-text-secondary mt-1 mb-3">
+            How much extra to pay when someone works on a Sunday or a public holiday. Each payslip shows how it was worked out, and paying less than the law needs a recorded reason.
+          </p>
+          <div role="radiogroup" aria-label="Sunday and public holiday pay" className="space-y-2 mb-2">
+            {([
+              { v: 'law', t: 'The law (BCEA) – recommended', d: 'Sundays: double, or 1.5× for people who normally work Sundays. Public holidays worked: at least double. People earning above the BCEA threshold or set as senior managers follow the law for them.' },
+              { v: 'more', t: 'More than the law', d: 'Your own rates below. KaiSync still makes sure nobody gets less than the law.' },
+            ] as const).map(o => (
+              <label key={o.v} className="flex items-start gap-2 cursor-pointer">
+                <input type="radio" name="ps-sh-mode" className="mt-1" checked={(s.sunday_holiday_mode === 'more' ? 'more' : 'law') === o.v} onChange={() => set('sunday_holiday_mode', o.v)} />
+                <span>
+                  <span className="block text-sm font-medium text-text-primary">{o.t}</span>
+                  <span className="block text-[12px] text-text-secondary">{o.d}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          {s.sunday_holiday_mode === 'more' && (
+            <>
+              <Row label="Sunday, for people who normally work Sundays (at least 1.5×)" id="ps-sh-1">
+                <NumInput id="ps-sh-1" value={s.sunday_ordinary_rate} onChange={v => set('sunday_ordinary_rate', v)} step={0.25} />
+              </Row>
+              <Row label="Sunday, for everyone else (at least 2×)" id="ps-sh-2">
+                <NumInput id="ps-sh-2" value={s.sunday_other_rate} onChange={v => set('sunday_other_rate', v)} step={0.25} />
+              </Row>
+              <Row label="Public holiday worked (at least 2×)" id="ps-sh-3">
+                <NumInput id="ps-sh-3" value={s.holiday_worked_rate} onChange={v => set('holiday_worked_rate', v)} step={0.25} />
+              </Row>
+              <Row label="Also pay these rates to people above the threshold and senior managers" id="ps-sh-4">
+                <Sw id="ps-sh-4" checked={s.sunday_holiday_above_threshold} onChange={v => set('sunday_holiday_above_threshold', v)} />
+              </Row>
+              {(s.sunday_ordinary_rate < 1.5 || s.sunday_other_rate < 2 || s.holiday_worked_rate < 2) && (
+                <p className="text-[12px] text-error px-1 pt-1">Rates below the law are saved as the legal minimum (1.5×, 2×, 2×).</p>
+              )}
+            </>
+          )}
+          <p className="text-[12px] text-text-secondary px-1 pt-2">
+            Someone on a bargaining council or sectoral agreement, or a senior manager, is set on their profile (Pay rules). Independent contractors are not on payroll.
+          </p>
+        </div>
+
+        <div className="card p-4">
           <p className="section-label">TIME &amp; ATTENDANCE</p>
           <p className="text-xs text-text-secondary mt-1 mb-3">
             Used when building sessions and calculating late time for payroll.

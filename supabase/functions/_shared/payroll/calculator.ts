@@ -146,6 +146,11 @@ export type CalculationInput = {
   leaveOverride?: { paidDays: number; unpaidDays: number }
   /** Aggregate day-count fallback when per-day absence records aren't available. */
   absentDaysOverride?: number
+  /**
+   * Extra pay for work on Sundays and public holidays (BCEA s16, s18), worked out by sunday-holiday.ts.
+   * It is paid inside Overtime and taxed with it (23 Dec 2026).
+   */
+  sundayHolidayPay?: number
 }
 
 export type CalculationResult = {
@@ -277,7 +282,7 @@ export function buildSessionsFromPunches(
   return sessions
 }
 
-function resolvePayBasis(emp: EmployeeSnapshot, policy: Policy): PayBasis {
+export function resolvePayBasis(emp: EmployeeSnapshot, policy: Policy): PayBasis {
   if (emp.payBasis) return emp.payBasis
   if (emp.monthlySalary > 0) return 'monthly_salary'
   if (emp.hourlyRate > 0) return 'hourly'
@@ -285,7 +290,7 @@ function resolvePayBasis(emp: EmployeeSnapshot, policy: Policy): PayBasis {
   return policy.defaultPayBasis
 }
 
-function resolveHourlyRate(emp: EmployeeSnapshot, dailyHours: number): number {
+export function resolveHourlyRate(emp: EmployeeSnapshot, dailyHours: number): number {
   if (emp.hourlyRate > 0) return emp.hourlyRate
   if (emp.dailyRate > 0 && dailyHours > 0) return emp.dailyRate / dailyHours
   if (emp.monthlySalary > 0 && emp.workDaysWeekly > 0 && dailyHours > 0) {
@@ -642,7 +647,8 @@ export function calculate(input: CalculationInput): CalculationResult | null {
     policy
   )
 
-  const overtimePay = overtimeHours * hourlyRate * otMultiplier
+  const sundayHolidayPay = Math.max(0, Number(input.sundayHolidayPay ?? 0) || 0)
+  const overtimePay = overtimeHours * hourlyRate * otMultiplier + sundayHolidayPay
   if (overtimePay > 0) earnings.push({ label: 'Overtime', amount: overtimePay })
 
   const bonusAmount = overrides.bonusAmount ?? 0

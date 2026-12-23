@@ -21,6 +21,28 @@ import {
   type PayslipExtraLine,
 } from '@/lib/payslip-extra-lines'
 import { downloadPayslipTemplatePdf, imageUrlToDataUrl } from '@/lib/payslip-pdf'
+
+/** Reasons HR can record for paying less than the legal minimum for Sunday / public holiday work. */
+const SUNDAY_HOLIDAY_REASONS = [
+  'Paid time off given instead (written agreement)',
+  'Public holiday exchanged for another day (written agreement)',
+  'Bargaining council / sectoral agreement rate',
+  'Senior manager (BCEA s6)',
+  'Other – explained in the details',
+] as const
+
+const SH_RANGE_LABEL: Record<SundayHolidayRow['kind'], string> = {
+  sunday: 'Sunday',
+  public_holiday: 'Public holiday',
+  both: 'Sunday and public holiday',
+}
+
+type PayRecord = { id: string; created_at: string; actor: string; message: string; event: string }
+
+/** What decides whether the stored Sunday / public holiday days need saving again. */
+function sundayHolidayKey(days: { date: string; legal: number; paid: number; rule?: string | null; reason?: string | null; detail?: string | null }[]): string {
+  return days.map(d => `${d.date}:${Number(d.legal).toFixed(2)}:${Number(d.paid).toFixed(2)}:${d.rule ?? ''}:${d.reason ?? ''}:${d.detail ?? ''}`).join(',')
+}
 import { setLeaveRemaining } from '@/lib/leave-balances'
 import { getCompanyAnnualDays, loadLeaveSettings } from '@/lib/leave-settings'
 import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
@@ -32,6 +54,19 @@ import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
 import { autoUif, taxablePay } from '@/lib/payroll/slip-tax'
+import {
+  annualEarningsOf,
+  DEFAULT_SUNDAY_HOLIDAY_SETTINGS,
+  storeSundayHoliday,
+  sundayHolidayRows,
+  sundayHolidaySettingsFrom,
+  sundayHolidayTotals,
+  type SundayHolidayCompanySettings,
+  type SundayHolidayOverride,
+  type SundayHolidayRow,
+  type SundayHolidayRule,
+  type SundayHolidayStored,
+} from '@/lib/payroll/sunday-holiday'
 import { computeLeaveSummary, type LeaveSummary } from '@/lib/leave-policy'
 import { loadPayrollSettings } from '@/lib/payroll-settings'
 import { SHIFT_TEMPLATE_NAMED_SELECT } from '@/lib/shift-template-schedule'
@@ -352,6 +387,19 @@ export default function PayslipDetailPage() {
   const [busy, setBusy] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [days, setDays] = useState<PunchSessionRow[]>([])
+  // Sunday / public holiday work (BCEA s16, s18), 23 Dec 2026.
+  const [shHolidays, setShHolidays] = useState<Map<string, string>>(new Map())
+  const [shSettings, setShSettings] = useState<SundayHolidayCompanySettings>(DEFAULT_SUNDAY_HOLIDAY_SETTINGS)
+  const [shPerson, setShPerson] = useState<{ rule: SundayHolidayRule; agreementName: string | null; agreementSundayRate: number | null; agreementHolidayRate: number | null; worksSundays: boolean }>({
+    rule: 'company', agreementName: null, agreementSundayRate: null, agreementHolidayRate: null, worksSundays: false,
+  })
+  const [shReady, setShReady] = useState(false)
+  const [shOverrides, setShOverrides] = useState<SundayHolidayOverride[]>([])
+  const [shDraft, setShDraft] = useState<Record<string, string>>({})
+  const [shRecords, setShRecords] = useState<PayRecord[]>([])
+  const shSavedKey = useRef<string | null>(null)
+  const shSavedTotal = useRef(0)
+  const shStoredRef = useRef<SundayHolidayStored | null>(null)
   const [daysLoading, setDaysLoading] = useState(false)
   const [daysError, setDaysError] = useState<string | null>(null)
   const [templateLabel, setTemplateLabel] = useState<string | null>(null)
@@ -469,7 +517,7 @@ export default function PayslipDetailPage() {
       const periodStart = payment!.period_start!
       const periodEnd = payment!.period_end!
       const [{ data: empRow, error: empErr }, settingsRes, punchRes, companyRes, leaveRes, absenceRes, templateListRes] = await Promise.all([
-        supabase.from('employees').select('shift_template_id, daily_hours, work_days_weekly').eq('id', payment!.employee_id).maybeSingle(),
+        supabase.from('employees').select('shift_template_id, daily_hours, work_days_weekly, sunday_holiday_rule, sunday_holiday_agreement, sunday_holiday_agreement_sunday, sunday_holiday_agreement_holiday').eq('id', payment!.employee_id).maybeSingle(),
         loadPayrollSettings(supabase, payment!.company_id),
         supabase.from('time_punches')
           .select('id, employee_id, type, date_time, latitude, longitude, address, notes')
@@ -598,6 +646,30 @@ export default function PayslipDetailPage() {
       setWeekdayHours(clockRange(times?.start_time, times?.end_time))
       setSaturdayHours(clockRange(times?.weekend_start_time, times?.weekend_end_time))
       setSundayHours(clockRange(times?.sunday_start_time, times?.sunday_end_time))
+      // Public holidays with names (same list as leave and the payroll function), plus dates added in Payroll settings.
+      const holidayRes = await supabase.rpc('sa_public_holidays' as never, { p_from: periodStart, p_to: periodEnd } as never)
+      if (cancelled) return
+      if (holidayRes.error) {
+        setDaysError(`Could not load public holidays: ${holidayRes.error.message}`)
+        setShReady(false)
+      } else {
+        const named = new Map<string, string>()
+        for (const day of (settings.public_holidays_text ?? '').match(/\d{4}-\d{2}-\d{2}/g) ?? []) {
+          if (day >= periodStart && day <= periodEnd) named.set(day, 'Public holiday')
+        }
+        for (const row of ((holidayRes.data ?? []) as { day: string; name?: string | null }[])) named.set(String(row.day).slice(0, 10), String(row.name ?? 'Public holiday'))
+        const shRow = empRow as { work_days_weekly?: number | null; sunday_holiday_rule?: string | null; sunday_holiday_agreement?: string | null; sunday_holiday_agreement_sunday?: number | null; sunday_holiday_agreement_holiday?: number | null } | null
+        setShHolidays(named)
+        setShSettings(sundayHolidaySettingsFrom(settings as unknown as Record<string, unknown>))
+        setShPerson({
+          rule: shRow?.sunday_holiday_rule === 'senior_manager' || shRow?.sunday_holiday_rule === 'agreement' ? shRow.sunday_holiday_rule : 'company',
+          agreementName: shRow?.sunday_holiday_agreement ?? null,
+          agreementSundayRate: shRow?.sunday_holiday_agreement_sunday ?? null,
+          agreementHolidayRate: shRow?.sunday_holiday_agreement_holiday ?? null,
+          worksSundays: (Number(shRow?.work_days_weekly) || 5) >= 7 || Boolean(times?.sunday_start_time && times?.sunday_end_time),
+        })
+        setShReady(true)
+      }
       setDays(rows)
       setDaysLoading(false)
       const named = await enrichSessionsWithPlaceNames(supabase, payment!.company_id, rows)
@@ -792,6 +864,15 @@ export default function PayslipDetailPage() {
     }
 
     const savedLines = (p as EmployeePayment & { payslip_lines?: Partial<PayslipLineAmounts> | null }).payslip_lines
+    // Sunday / public holiday days already on this payslip: HR's amounts and reasons, and the pay record.
+    const savedSh = (p as { sunday_holiday?: SundayHolidayStored | null }).sunday_holiday ?? null
+    const savedShDays = Array.isArray(savedSh?.days) ? savedSh!.days : []
+    shSavedKey.current = sundayHolidayKey(savedShDays)
+    shSavedTotal.current = Number(savedSh?.total ?? 0) || 0
+    setShOverrides(savedShDays
+      .filter(d => d.overridden || d.reason)
+      .map(d => ({ date: d.date, amount: d.overridden ? Number(d.paid) : Number(d.suggested), reason: d.reason, detail: d.detail })))
+    void loadPayRecords(p.id)
     const uifLine = (p.deductions_breakdown ?? []).find(line => line.label.trim().toLowerCase() === 'uif')?.amount ?? 0
     const payeLine = (p.deductions_breakdown ?? []).find(line => line.label.trim().toLowerCase() === 'paye')?.amount ?? 0
     const unpaidLine = (p.deductions_breakdown ?? []).find(line => line.label.trim().toLowerCase().startsWith('unpaid leave'))?.amount ?? 0
@@ -1106,6 +1187,69 @@ export default function PayslipDetailPage() {
     }))
   }
 
+  async function loadPayRecords(id: string) {
+    const supabase = createClient()
+    const { data } = await supabase
+      .from('payroll_pay_records' as never)
+      .select('id, created_at, actor, message, event')
+      .eq('payment_approval_id', id)
+      .order('created_at', { ascending: true })
+    setShRecords(((data ?? []) as unknown as PayRecord[]))
+  }
+
+  /** Sunday / public holiday rows for this payslip, from the clock-ins on screen. */
+  function computeSundayHoliday(overrides: SundayHolidayOverride[] = shOverrides): SundayHolidayRow[] {
+    if (!payment) return []
+    const basis = String((payment as { pay_basis?: string | null }).pay_basis ?? '').toLowerCase()
+    const payBasis: 'monthly_salary' | 'hourly' | 'daily' = basis.includes('hour') ? 'hourly' : basis.includes('daily') ? 'daily' : 'monthly_salary'
+    const hourly = moneyValue(hourlyRateText)
+    const daily = dailyRateNow()
+    const dailyHours = personPay.daily_hours > 0 ? personPay.daily_hours : 8
+    const workDaysWeekly = personPay.work_days_weekly > 0 ? personPay.work_days_weekly : 5
+    const workDays = days
+      .filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen)
+      .map(day => ({
+        date: dayKey(day),
+        regularHours: day.regularHours,
+        overtimeHours: payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day))),
+      }))
+    return sundayHolidayRows(workDays, {
+      payBasis,
+      dailyRate: daily,
+      hourlyRate: hourly,
+      dailyHours,
+      overtimeHourlyRate: moneyValue(overtimeRateText),
+      workDaysWeekly,
+      worksSundays: shPerson.worksSundays,
+      annualEarnings: annualEarningsOf({ payBasis, monthlySalary: personPay.monthly_salary, dailyRate: daily, hourlyRate: hourly, dailyHours, workDaysWeekly }),
+      rule: shPerson.rule,
+      agreementName: shPerson.agreementName,
+      agreementSundayRate: shPerson.agreementSundayRate,
+      agreementHolidayRate: shPerson.agreementHolidayRate,
+    }, shSettings, shHolidays, overrides)
+  }
+
+  function setSundayHolidayAmount(row: SundayHolidayRow, text: string) {
+    setShDraft(current => { const next = { ...current }; delete next[row.date]; return next })
+    if (text.trim() === '') return
+    const amount = Math.max(0, Math.round(moneyValue(text) * 100) / 100)
+    const others = shOverrides.filter(o => o.date !== row.date)
+    if (Math.abs(amount - row.suggestedExtra) < 0.005) { setShOverrides(others); return }
+    const current = shOverrides.find(o => o.date === row.date)
+    const below = amount + 0.004 < row.legalExtra
+    setShOverrides([...others, { date: row.date, amount, reason: below ? current?.reason ?? null : null, detail: below ? current?.detail ?? null : null }])
+  }
+
+  function setSundayHolidayReason(row: SundayHolidayRow, reason: string | null, detail: string | null) {
+    const others = shOverrides.filter(o => o.date !== row.date)
+    setShOverrides([...others, { date: row.date, amount: row.paid, reason: reason?.trim() || null, detail: detail?.trim() || null }])
+  }
+
+  function applyLegalSundayHoliday(row: SundayHolidayRow) {
+    setShDraft(current => { const next = { ...current }; delete next[row.date]; return next })
+    setShOverrides(shOverrides.filter(o => o.date !== row.date))
+  }
+
   async function saveLines(
     next: SlipLines,
     flags?: { payFull?: boolean; waive?: boolean; unpaidAbsenceDates?: string[]; overtimeLateOffsetDates?: string[] },
@@ -1134,11 +1278,17 @@ export default function PayslipDetailPage() {
       extraDeductions: extra.deductions,
       meibcApplied: extra.meibcApplied,
       employeeDeductionsApplied: true,
+      ...(shReady ? { sundayHoliday: shStoredRef.current } : {}),
     }, {
       payFullBaseSalary: flags?.payFull ?? payFullSalary,
       waivePenalties: flags?.waive ?? waivePenalties,
     })
     setBusy(false)
+    if (result.ok && shReady) {
+      shSavedKey.current = sundayHolidayKey(shStoredRef.current?.days ?? [])
+      shSavedTotal.current = shStoredRef.current?.total ?? 0
+      void loadPayRecords(paymentId)
+    }
     if (!result.ok) {
       setErrorMsg(result.message)
       return
@@ -1184,6 +1334,8 @@ export default function PayslipDetailPage() {
 
   useEffect(() => {
     if (loading || daysLoading || !payment || payment.status !== 'pending') return
+    // Wait for the public holidays, so Sunday / public holiday pay is never left out by mistake.
+    if (!shReady) return
     const rate = moneyValue(overtimeRateText)
     const closedDays = days.filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen)
     const rawHours = closedDays.reduce((sum, day) => sum + day.overtimeHours, 0)
@@ -1191,9 +1343,16 @@ export default function PayslipDetailPage() {
       sum + payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day)))
     ), 0)
     const otAmount = hours > 0 && rate > 0 ? Math.round(hours * rate * 100) / 100 : 0
+    // Sunday / public holiday pay is paid inside the overtime line (23 Dec 2026).
+    const shStored = (() => { const rows = computeSundayHoliday(); return rows.length > 0 ? storeSundayHoliday(rows) : null })()
+    shStoredRef.current = shStored
+    const shTotal = shStored?.total ?? 0
+    const shKey = sundayHolidayKey(shStored?.days ?? [])
+    const shChanged = shKey !== shSavedKey.current
+    const targetOvertime = Math.round((otAmount + shTotal) * 100) / 100
     const offsetKey = [...overtimeLateOffsetDates].sort().join(',')
     // Unpaid leave in the key: changing it works PAYE and UIF out again (23 Dec 2026).
-    const syncKey = `${payment.id}|${otAmount}|${offsetKey}|${lines.unpaidLeave}`
+    const syncKey = `${payment.id}|${otAmount}|${offsetKey}|${lines.unpaidLeave}|${shKey}`
     const offsetChangedPay = Math.abs(hours - rawHours) >= 0.005
     if (autoApplied.current === syncKey) return
     const saved = (payment as EmployeePayment & { payslip_lines?: Partial<PayslipLineAmounts> | null }).payslip_lines
@@ -1208,10 +1367,12 @@ export default function PayslipDetailPage() {
         changed = true
       }
     }
-    if ((otAmount > 0 || offsetChangedPay) && Math.abs(moneyValue(next.overtime) - otAmount) >= 0.01) {
-      next = { ...next, overtime: moneyText(otAmount) }
+    const shMoved = Math.abs(shSavedTotal.current - shTotal) >= 0.005
+    if ((targetOvertime > 0 || offsetChangedPay || shMoved) && Math.abs(moneyValue(next.overtime) - targetOvertime) >= 0.01) {
+      next = { ...next, overtime: moneyText(targetOvertime) }
       changed = true
     }
+    if (shChanged) changed = true
     const gross = moneyValue(next.regular) + moneyValue(next.overtime) + moneyValue(next.bonus) + moneyValue(next.incentive) + moneyValue(next.refund) + sumExtra(extraRef.current.earnings)
     // PAYE and UIF are on pay after unpaid leave (23 Dec 2026).
     const taxable = taxablePay(gross, moneyValue(next.unpaidLeave))
@@ -1268,7 +1429,7 @@ export default function PayslipDetailPage() {
     if (!changed && !offsetPersisted) return
     setLines(next)
     void saveLines(next, { unpaidAbsenceDates: dates, overtimeLateOffsetDates, waive: dates.length === 0 })
-  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling])
+  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling, shReady, shOverrides, shHolidays, shSettings, shPerson, hourlyRateText])
 
   async function downloadPdf() {
     if (!payment) return
@@ -1304,6 +1465,10 @@ export default function PayslipDetailPage() {
       overtimeFactor: personPay.overtime_rate > 0 ? personPay.overtime_rate : otMultiplier,
       regular: moneyValue(lines.regular),
       overtime: moneyValue(lines.overtime),
+      sundayHolidayHours: (() => {
+        const live = payment.status === 'pending' && shReady ? sundayHolidayTotals(computeSundayHoliday()).hours : null
+        return live ?? Number((payment as { sunday_holiday?: { hours?: number } | null }).sunday_holiday?.hours ?? 0)
+      })(),
       bonus: moneyValue(lines.bonus),
       incentive: moneyValue(lines.incentive),
       refund: moneyValue(lines.refund),
@@ -1339,6 +1504,10 @@ export default function PayslipDetailPage() {
 
   async function releaseThisPayslip() {
     if (!payment || payment.status === 'rejected' || payment.shared_with_employee) return
+    if (payment.status === 'pending' && shReady && sundayHolidayTotals(computeSundayHoliday()).belowWithoutReason > 0) {
+      setErrorMsg('Sunday / public holiday pay is below the legal minimum with no reason. Use the legal amount or record a reason in the Sunday and public holiday section first.')
+      return
+    }
     setReleasing(true)
     setErrorMsg(null)
     const supabase = createClient()
@@ -1394,6 +1563,11 @@ export default function PayslipDetailPage() {
   const leftThisMonth = inPayPeriod(personPay.termination_date, payment.period_start, payment.period_end)
   const paysFullMonth = payFullSalary || personPay.pay_full_monthly_salary
   const overtimeRows = days.filter(day => !day.isAbsentDay && !day.isLeaveDay && day.overtimeHours > 0)
+  // Sunday / public holiday work: worked out live while the payslip is pending, from the record once approved.
+  const shRows: SundayHolidayRow[] = shReady && payment.status === 'pending' ? computeSundayHoliday() : []
+  const shStoredNow = (payment as { sunday_holiday?: SundayHolidayStored | null }).sunday_holiday ?? null
+  const shTotals = sundayHolidayTotals(shRows)
+  const shBlocked = payment.status === 'pending' && shTotals.belowWithoutReason > 0
   const overtimeFactor = personPay.overtime_rate > 0 ? personPay.overtime_rate : otMultiplier
   const overtimeHourlyRate = moneyValue(overtimeRateText)
   const hourlyRateNow = moneyValue(hourlyRateText)
@@ -1712,6 +1886,156 @@ export default function PayslipDetailPage() {
             />
           )}
         </div>
+
+        {(shRows.length > 0 || (payment.status !== 'pending' && (shStoredNow?.days?.length ?? 0) > 0) || shRecords.length > 0) && (
+          <div className="card px-3 py-2 space-y-2">
+            <div>
+              <p className="section-label">SUNDAY AND PUBLIC HOLIDAY WORK</p>
+              <p className="text-[11px] text-text-secondary mt-1">
+                {payment.status === 'pending'
+                  ? `${shRows.length} day${shRows.length === 1 ? '' : 's'} worked on a Sunday or public holiday. KaiSync works out the legal minimum (BCEA s16 and s18) on top of what this payslip already pays for the day, and adds it to the Overtime line. You can pay more. Paying less needs a lawful reason, which is recorded.`
+                  : 'As approved. The pay record below shows how each amount was worked out and who changed it.'}
+              </p>
+            </div>
+            {payment.status === 'pending' && shRows.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full" style={{ minWidth: 980 }}>
+                  <thead>
+                    <tr className="border-b border-divider">
+                      <th className={`${dayHead} text-left`}>Date</th>
+                      <th className={`${dayHead} text-left`}>Day</th>
+                      <th className={`${dayHead} text-right`}>Hours</th>
+                      <th className={`${dayHead} text-left`}>Normal work day?</th>
+                      <th className={`${dayHead} text-left`}>How it was worked out</th>
+                      <th className={`${dayHead} text-right`}>Legal minimum</th>
+                      <th className={`${dayHead} text-right`}>Extra pay</th>
+                      <th className={`${dayHead} text-left`}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shRows.map(row => (
+                      <tr key={row.date} className="border-b border-divider last:border-0 align-top">
+                        <td className={`${dayCell} text-text-primary`}>{new Date(`${row.date}T00:00:00`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' })}</td>
+                        <td className={`${dayCell} text-text-primary`}>
+                          {SH_RANGE_LABEL[row.kind]}
+                          {row.holidayName && <span className="block text-[10px] text-text-secondary">{row.holidayName}</span>}
+                        </td>
+                        <td className={`${dayCell} text-right text-text-primary`}>{row.hours.toFixed(1)}</td>
+                        <td className={`${dayCell} text-text-primary`}>{row.normalWorkDay ? 'Yes' : 'No'}</td>
+                        <td className="px-1.5 py-[3px] text-[11px] leading-4 text-text-primary" style={{ minWidth: 340, maxWidth: 460 }}>
+                          {row.calc.map((line, index) => (
+                            <span key={index} className={`block ${index === 0 ? '' : 'text-text-secondary'}`}>{line}</span>
+                          ))}
+                        </td>
+                        <td className={`${dayCell} text-right text-text-primary`}>{fmtR(row.legalExtra)}</td>
+                        <td className={`${dayCell} text-right`}>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            aria-label={`Extra pay for ${row.date}`}
+                            value={shDraft[row.date] ?? row.paid.toFixed(2)}
+                            disabled={!canEdit}
+                            onChange={event => { const value = event.target.value; setShDraft(current => ({ ...current, [row.date]: value })) }}
+                            onBlur={event => setSundayHolidayAmount(row, event.target.value)}
+                            className={`w-[96px] rounded-md border px-2 py-1 text-right text-[12px] font-semibold ${row.status === 'below' ? 'border-error text-error' : 'border-border text-text-primary'}`}
+                          />
+                        </td>
+                        <td className={dayCell}>
+                          <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            row.status === 'below' ? 'bg-error/10 text-error'
+                            : row.status === 'reason' ? 'bg-warning/10 text-warning'
+                            : row.status === 'company' ? 'bg-primary/10 text-primary'
+                            : 'bg-success/10 text-success'
+                          }`}>
+                            {row.status === 'below' ? 'BELOW LAW' : row.status === 'reason' ? 'REASON GIVEN' : row.status === 'company' ? 'COMPANY RATE' : 'LEGAL'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td className={`${dayCell} font-semibold text-text-primary`} colSpan={5}>Total, paid in the Overtime line ({shTotals.hours.toFixed(1)}h shown on the payslip)</td>
+                      <td className={`${dayCell} text-right font-semibold text-text-primary`}>{fmtR(shTotals.legal)}</td>
+                      <td className={`${dayCell} text-right font-semibold text-text-primary`}>{fmtR(shTotals.total)}</td>
+                      <td className={dayCell} />
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {payment.status === 'pending' && shRows.filter(row => row.status === 'below' || row.status === 'reason').map(row => {
+              const override = shOverrides.find(o => o.date === row.date)
+              const short = Math.round((row.legalExtra - row.paid) * 100) / 100
+              const label = new Date(`${row.date}T00:00:00`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' })
+              return (
+                <div key={`why-${row.date}`} className={`rounded-md border bg-surface px-3 py-2 ${row.status === 'below' ? 'border-error' : 'border-warning'}`} style={{ borderLeftWidth: 4 }}>
+                  <p className={`text-[12px] font-semibold ${row.status === 'below' ? 'text-error' : 'text-warning'}`}>
+                    {label} is {fmtR(short)} below the legal minimum{row.status === 'reason' ? ' – reason recorded' : ''}
+                  </p>
+                  <p className="text-[11px] text-text-primary mt-0.5">
+                    The law ({row.rule}) requires at least {fmtR(row.legalExtra)} on top of normal pay for this day.
+                    {row.status === 'below' ? ' The payslip can\'t be approved until you use the legal amount or record a lawful reason.' : ''} The reason, your name and the time are kept on this payslip&apos;s pay record.
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Reason for ${row.date}`}
+                      value={override?.reason ?? ''}
+                      disabled={!canEdit}
+                      onChange={event => setSundayHolidayReason(row, event.target.value || null, override?.detail ?? null)}
+                      className="rounded-md border border-border bg-surface px-2 py-1 text-[12px] text-text-primary"
+                    >
+                      <option value="">Choose the reason…</option>
+                      {SUNDAY_HOLIDAY_REASONS.map(reason => <option key={reason} value={reason}>{reason}</option>)}
+                    </select>
+                    <input
+                      type="text"
+                      aria-label={`Details for ${row.date}`}
+                      defaultValue={override?.detail ?? ''}
+                      key={`detail-${row.date}-${override?.detail ?? ''}`}
+                      disabled={!canEdit}
+                      placeholder="Details, e.g. the agreement or the day off given"
+                      onBlur={event => { if ((event.target.value.trim() || null) !== (override?.detail ?? null)) setSundayHolidayReason(row, override?.reason ?? null, event.target.value) }}
+                      className="min-w-[220px] flex-1 rounded-md border border-border bg-surface px-2 py-1 text-[12px] text-text-primary"
+                    />
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => applyLegalSundayHoliday(row)}
+                      className="rounded-md border border-border bg-surface px-3 py-1 text-[12px] font-medium text-text-primary hover:border-primary"
+                    >
+                      Use legal amount
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+            {shRecords.length > 0 && (
+              <div>
+                <p className="text-[11px] font-semibold text-text-primary mt-1">Pay record (can&apos;t be changed or removed)</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full" style={{ minWidth: 640 }}>
+                    <thead>
+                      <tr className="border-b border-divider">
+                        <th className={`${dayHead} text-left`}>When</th>
+                        <th className={`${dayHead} text-left`}>Who</th>
+                        <th className={`${dayHead} text-left`}>What happened</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shRecords.map(record => (
+                        <tr key={record.id} className="border-b border-divider last:border-0">
+                          <td className={`${dayCell} text-text-secondary`}>{new Date(record.created_at).toLocaleString('en-ZA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+                          <td className={`${dayCell} text-text-primary`}>{record.actor}</td>
+                          <td className="px-1.5 py-[3px] text-[11px] leading-4 text-text-primary">{record.message}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="card p-4 space-y-3">
           <div className="flex items-start justify-between gap-3">
@@ -2164,7 +2488,8 @@ export default function PayslipDetailPage() {
           <button
             type="button"
             onClick={() => { void releaseThisPayslip() }}
-            disabled={releasing || payment.shared_with_employee || payment.status === 'rejected'}
+            disabled={releasing || payment.shared_with_employee || payment.status === 'rejected' || shBlocked}
+            title={shBlocked ? 'Sunday / public holiday pay is below the legal minimum with no reason' : undefined}
             className="h-9 px-4 rounded-md bg-primary text-white text-[13px] font-semibold hover:bg-primary-dark disabled:opacity-50"
           >
             {payment.shared_with_employee ? 'Released' : releasing ? 'Releasing…' : 'Release payslip'}

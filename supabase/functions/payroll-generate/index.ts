@@ -30,6 +30,7 @@ import type { AbsenceSnapshot } from '../_shared/payroll/calculator.ts'
 import { calendarMonthBounds } from '../_shared/payroll/period.ts'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } from '../_shared/payroll/sars-paye.ts'
 import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/payroll/slip-tax.ts'
+import { sundayHolidaySettingsFrom, type SundayHolidayCompanySettings, type SundayHolidayOverride, type SundayHolidayStored } from '../_shared/payroll/sunday-holiday.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -45,7 +46,7 @@ function json(body: unknown, status = 200) {
 }
 
 const EMP_SELECT =
-  'id, name, surname, is_active, monthly_salary, hourly_rate, daily_rate, daily_hours, pay_by_hour, pay_basis, uif_exempt, paye_rate_percent, paye_fixed_amount, uif_rate_percent, uif_fixed_amount, medical_aid_deduction, medical_aid_dependants, pension_deduction, union_deduction, department, cost_center, branch, worker_type, shift_template_id, bank_name, bank_account, bank_branch_code, employment_date, termination_date, date_of_birth, tax_directive_rate_percent, pay_full_monthly_salary, overtime_rate, work_days_weekly, account_type, tax_number'
+  'id, name, surname, is_active, monthly_salary, hourly_rate, daily_rate, daily_hours, pay_by_hour, pay_basis, uif_exempt, paye_rate_percent, paye_fixed_amount, uif_rate_percent, uif_fixed_amount, medical_aid_deduction, medical_aid_dependants, pension_deduction, union_deduction, department, cost_center, branch, worker_type, shift_template_id, bank_name, bank_account, bank_branch_code, employment_date, termination_date, date_of_birth, tax_directive_rate_percent, pay_full_monthly_salary, overtime_rate, work_days_weekly, account_type, tax_number, sunday_holiday_rule, sunday_holiday_agreement, sunday_holiday_agreement_sunday, sunday_holiday_agreement_holiday'
 
 type EmployeeRow = EngineEmployee & {
   is_active: boolean
@@ -239,9 +240,14 @@ function payeFromCurrentTables(
     previousUnpaidDays?: number | null
     /** PAYE is the automatic figure (carried from last month, where it was automatic). */
     forceAutoPaye?: boolean
+    /** Sunday / public holiday pay now minus what the saved overtime line holds (23 Dec 2026). */
+    sundayHolidayDelta?: number
   }
 ) {
-  const overtime = typed.overtime > 0 ? typed.overtime : Math.round(Math.max(0, engineOvertime) * 100) / 100
+  // Sunday / public holiday pay is inside the overtime line, so a saved line follows its change.
+  const overtime = typed.overtime > 0
+    ? Math.round(Math.max(0, typed.overtime + (opts?.sundayHolidayDelta ?? 0)) * 100) / 100
+    : Math.round(Math.max(0, engineOvertime) * 100) / 100
   const extraEarnings = typed.saved.extraEarnings ?? []
   const extraDeductions = typed.saved.extraDeductions ?? []
   const gross = Math.round((typed.regular + overtime + typed.bonus + typed.saved.incentive + typed.saved.refund + sumExtra(extraEarnings)) * 100) / 100
@@ -319,9 +325,69 @@ function isEligibleForPeriod(emp: EmployeeRow, periodStart: string, periodEnd: s
 
 /** South African public holidays in the period, from the database (same list leave requests use). */
 async function loadPublicHolidays(admin: SupabaseClient, periodStart: string, periodEnd: string): Promise<string[]> {
+  return (await loadPublicHolidaysNamed(admin, periodStart, periodEnd)).dates
+}
+
+/** The same list with each holiday's name (for Sunday / public holiday work on payslips). */
+async function loadPublicHolidaysNamed(admin: SupabaseClient, periodStart: string, periodEnd: string): Promise<{ dates: string[]; names: Record<string, string> }> {
   const { data, error } = await admin.rpc('sa_public_holidays', { p_from: periodStart, p_to: periodEnd })
   if (error) throw new Error(`Could not load public holidays: ${error.message}`)
-  return ((data ?? []) as { day: string }[]).map(r => String(r.day).slice(0, 10))
+  const rows = (data ?? []) as { day: string; name?: string | null }[]
+  const names: Record<string, string> = {}
+  for (const r of rows) names[String(r.day).slice(0, 10)] = String(r.name ?? 'Public holiday')
+  return { dates: rows.map(r => String(r.day).slice(0, 10)), names }
+}
+
+/** Company setting for Sunday / public holiday pay (company_settings.payroll_preferences; default: the law). */
+async function loadSundayHolidaySettings(admin: SupabaseClient, companyId: string): Promise<SundayHolidayCompanySettings> {
+  const { data } = await admin.from('company_settings').select('payroll_preferences').eq('company_id', companyId).maybeSingle()
+  const prefs = (data as { payroll_preferences?: Record<string, unknown> | null } | null)?.payroll_preferences ?? null
+  return sundayHolidaySettingsFrom(prefs && typeof prefs === 'object' ? prefs : null)
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+const textOrNull = (v: unknown, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
+const num2 = (v: unknown) => {
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0
+}
+
+/** Checks the Sunday / public holiday days sent with a payslip save. */
+function parseSundayHoliday(raw: unknown): SundayHolidayStored | null {
+  if (!raw || typeof raw !== 'object') return null
+  const src = raw as { days?: unknown }
+  if (!Array.isArray(src.days)) return null
+  const days = src.days
+    .filter((d): d is Record<string, unknown> => Boolean(d) && typeof d === 'object' && typeof (d as { date?: unknown }).date === 'string' && ISO_DAY.test((d as { date: string }).date))
+    .slice(0, 31)
+    .map(d => ({
+      date: String(d.date),
+      kind: (d.kind === 'sunday' || d.kind === 'public_holiday' || d.kind === 'both' ? d.kind : 'sunday') as SundayHolidayStored['days'][number]['kind'],
+      name: textOrNull(d.name, 80),
+      hours: Math.max(0, num2(d.hours)),
+      rule: textOrNull(d.rule, 120) ?? '',
+      legal: Math.max(0, num2(d.legal)),
+      suggested: Math.max(0, num2(d.suggested)),
+      paid: Math.max(0, num2(d.paid)),
+      overridden: d.overridden === true,
+      reason: textOrNull(d.reason, 120),
+      detail: textOrNull(d.detail, 300),
+    }))
+  if (days.length === 0) return null
+  return {
+    total: num2(days.reduce((sum, d) => sum + d.paid, 0)),
+    hours: num2(days.reduce((sum, d) => sum + d.hours, 0)),
+    days,
+  }
+}
+
+/** HR's amounts and reasons on a stored payslip, to keep when the payslip is worked out again. */
+function sundayHolidayOverridesOf(stored: unknown): SundayHolidayOverride[] {
+  const parsed = parseSundayHoliday(stored)
+  if (!parsed) return []
+  return parsed.days
+    .filter(d => d.overridden || d.reason)
+    .map(d => ({ date: d.date, amount: d.overridden ? d.paid : d.suggested, reason: d.reason, detail: d.detail }))
 }
 
 async function loadSettings(
@@ -645,6 +711,7 @@ async function handleGenerate(
     payslip_lines: Record<string, unknown> | null
     audit_log: unknown
     unpaid_leave_days: number | null
+    sunday_holiday: unknown
   }
   type PriorSlip = { employee_id: string; period_start: string; payslip_lines: Record<string, unknown> | null; pay_full_base_salary: boolean | null; waive_penalties: boolean | null }
   type LeaveRow = { employee_id: string; leave_type: string | null; start_date: string; end_date: string; total_days: number | null; half_day_start: boolean | null; half_day_end: boolean | null }
@@ -655,8 +722,10 @@ async function handleGenerate(
   // SARS figures by tax year (payroll_tax_years). If the table can't be read the built-in copy is used.
   const { data: taxRows } = await admin.from('payroll_tax_years').select('*')
   const taxYears = ((taxRows ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
-  const publicHolidays = await loadPublicHolidays(admin, periodStart, periodEnd)
+  const holidayList = await loadPublicHolidaysNamed(admin, periodStart, periodEnd)
+  const publicHolidays = holidayList.dates
   const maternityPaid = await loadMaternityPaid(admin, companyId)
+  const sundayHolidaySettings = await loadSundayHolidaySettings(admin, companyId)
 
   const year = periodStart.slice(0, 4)
   const priorFrom = `${Number(year) - 2}${periodStart.slice(4)}`
@@ -665,7 +734,7 @@ async function handleGenerate(
   try {
     ;[existing, punchRows, leaveRows, salaryRows, ytdRows, absenceRows, priorRows] = await Promise.all([
       fetchForIds<ExistingPay>(ids, part => (from, to) => admin.from('payment_approvals')
-        .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log, unpaid_leave_days')
+        .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log, unpaid_leave_days, sunday_holiday')
         .eq('company_id', companyId).in('employee_id', part)
         .gte('period_start', periodStart).lte('period_start', periodEnd).neq('status', 'rejected')
         .order('id').range(from, to)),
@@ -785,6 +854,9 @@ async function handleGenerate(
       ytdPrior,
       taxYears,
       publicHolidays,
+      publicHolidayNames: holidayList.names,
+      sundayHoliday: sundayHolidaySettings,
+      sundayHolidayOverrides: sundayHolidayOverridesOf(existingPay?.sunday_holiday),
     })
     if (!slip) { skipped++; continue }
 
@@ -810,6 +882,7 @@ async function handleGenerate(
       deductions_breakdown: slip.deductions_breakdown,
       policy_snapshot: slip.policy_snapshot,
       ytd_json: slip.ytd_json,
+      sunday_holiday: slip.sunday_holiday ? { ...slip.sunday_holiday, by: actorUserId } : null,
     }
     const who = `${raw.name} ${raw.surname}`
 
@@ -821,6 +894,7 @@ async function handleGenerate(
             uifCeiling: settings.uif_ceiling_monthly,
             engineUnpaidDays: slip.unpaid_leave_days,
             previousUnpaidDays: existingPay.unpaid_leave_days ?? 0,
+            sundayHolidayDelta: (slip.sunday_holiday?.total ?? 0) - (parseSundayHoliday(existingPay.sunday_holiday)?.total ?? 0),
           })
         : null
       const patch = {
@@ -981,8 +1055,10 @@ async function handleRecalculate(
 
   const { data: taxRows } = await admin.from('payroll_tax_years').select('*')
   const taxYears = ((taxRows ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
-  const publicHolidays = await loadPublicHolidays(admin, payment.period_start, payment.period_end)
+  const holidayList = await loadPublicHolidaysNamed(admin, payment.period_start, payment.period_end)
+  const publicHolidays = holidayList.dates
   const maternityPaid = await loadMaternityPaid(admin, companyId)
+  const sundayHolidaySettings = await loadSundayHolidaySettings(admin, companyId)
   const [leaveRecordsRaw, salaryHistory, ytdPrior, absences, templates] = await Promise.all([
     loadLeaveRecordsInPeriod(admin, companyId, payment.employee_id, payment.period_start, payment.period_end),
     loadSalaryHistory(admin, companyId, payment.employee_id),
@@ -1036,6 +1112,9 @@ async function handleRecalculate(
     ytdPrior,
     taxYears,
     publicHolidays,
+    publicHolidayNames: holidayList.names,
+    sundayHoliday: sundayHolidaySettings,
+    sundayHolidayOverrides: sundayHolidayOverridesOf((payment as { sunday_holiday?: unknown }).sunday_holiday),
   })
   if (!slip) return json({ ok: false, error: 'Could not calculate payslip for this employee/period.' }, 400)
 
@@ -1062,6 +1141,7 @@ async function handleRecalculate(
       deductions_breakdown: slip.deductions_breakdown,
       policy_snapshot: slip.policy_snapshot,
       ytd_json: slip.ytd_json,
+      sunday_holiday: slip.sunday_holiday ? { ...slip.sunday_holiday, by: actorUserId } : null,
       pay_full_base_salary: mergedOverrides.payFullBaseSalary ?? false,
       waive_penalties: mergedOverrides.waivePenalties ?? false,
       manual_paye_override: mergedOverrides.manualPayeOverride ?? null,
@@ -1173,6 +1253,10 @@ async function handleSaveLines(
       earnings_breakdown: totals.earnings,
       deductions_breakdown: totals.deductionLines,
       payslip_lines: savedLines,
+      // Sunday / public holiday days from the payslip screen, stamped with who saved them (23 Dec 2026).
+      ...(body.lines && Object.prototype.hasOwnProperty.call(body.lines, 'sundayHoliday')
+        ? { sunday_holiday: (() => { const sh = parseSundayHoliday((body.lines as Record<string, unknown>).sundayHoliday); return sh ? { ...sh, by: actorUserId } : null })() }
+        : {}),
       pay_full_base_salary: body.overrides?.payFullBaseSalary ?? false,
       waive_penalties: body.overrides?.waivePenalties ?? false,
       audit_log: [

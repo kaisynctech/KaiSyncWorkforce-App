@@ -4,7 +4,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { buildPayslipTemplatePdf } from '@/lib/payslip-pdf'
+import { buildPayslipTemplatePdf, sundayHolidayHoursOf } from '@/lib/payslip-pdf'
 import { companyLetterhead } from '@/lib/letterhead'
 import { parseExtraLines } from '@/lib/payslip-extra-lines'
 
@@ -68,6 +68,7 @@ export async function emailPayslip(supabase: SupabaseClient, paymentId: string):
       overtimeFactor: Number(e.overtime_rate) > 0 ? Number(e.overtime_rate) : 1.5,
       regular: amount('regular', p.regular_pay),
       overtime: amount('overtime', p.overtime_pay),
+      sundayHolidayHours: sundayHolidayHoursOf(lines),
       bonus: amount('bonus'),
       incentive: amount('incentive'),
       refund: amount('refund'),

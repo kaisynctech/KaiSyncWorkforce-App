@@ -372,16 +372,29 @@ export default function PayrollPage() {
     setError(null)
     const supabase = createClient()
     const failures: string[] = []
+    // Payslips paying less than the law for Sunday / public holiday work without a reason are left
+    // pending (the database refuses them) and listed, instead of stopping the run (23 Dec 2026).
+    const belowLaw: string[] = []
+    let approvedCount = 0
     for (const p of pending) {
       const result = await approvePaymentRun(supabase, cid, p.id, {
         promptPassword: promptStepUpPassword,
       })
       if (!result.ok) {
+        if (result.message.startsWith('Sunday / public holiday pay is below the legal minimum')) {
+          belowLaw.push(p.employee ? `${p.employee.name} ${p.employee.surname}`.trim() : 'A payslip')
+          continue
+        }
         failures.push(result.message)
         break
       }
+      approvedCount++
     }
-    if (failures.length) setError(failures[0])
+    const belowNote = belowLaw.length
+      ? ` ${belowLaw.length} left pending: Sunday / public holiday pay below the legal minimum with no reason (${belowLaw.slice(0, 5).join(', ')}${belowLaw.length > 5 ? '…' : ''}). Open them to fix.`
+      : ''
+    if (failures.length) setError(`${failures[0]}${belowNote}`)
+    else if (belowLaw.length) setError(`Approved ${approvedCount} payslip${approvedCount !== 1 ? 's' : ''}.${belowNote}`)
     else setSuccess(`Approved ${pending.length} payslip${pending.length !== 1 ? 's' : ''}`)
     await loadPayroll(dateFrom, dateTo)
     setApproving(false)

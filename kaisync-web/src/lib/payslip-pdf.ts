@@ -237,6 +237,18 @@ export type PayslipTemplatePdfInput = {
   paidTimeOffExpires?: string | null
   /** Paid by the employer on top of gross pay (not deducted from the employee). */
   employerCosts?: { uif: number; sdl: number } | null
+  /**
+   * Hours worked on a Sunday or public holiday. Their pay is inside Overtime; the hours are printed
+   * because a payslip must show them (BCEA s33(1)(g)), 23 Dec 2026.
+   */
+  sundayHolidayHours?: number | null
+}
+
+/** Sunday / public holiday hours stored on a payslip (payslip_lines.sundayHoliday.hours). */
+export function sundayHolidayHoursOf(lines: unknown): number {
+  const sh = lines && typeof lines === 'object' ? (lines as { sundayHoliday?: { hours?: unknown } }).sundayHoliday : null
+  const hours = Number(sh?.hours ?? 0)
+  return Number.isFinite(hours) && hours > 0 ? Math.round(hours * 100) / 100 : 0
 }
 
 function overtimeLabel(factor: number | null | undefined): string {
@@ -368,7 +380,8 @@ export function buildPayslipTemplatePdf(input: PayslipTemplatePdfInput): { doc: 
   y += 12
   const moneyRows: [string, number, string, number][] = [
     ['Regular Earnings', input.regular, 'UIF', input.uif],
-    [overtimeLabel(input.overtimeFactor), input.overtime, 'PAYE', input.paye],
+    // Sunday / public holiday pay is part of Overtime, at its own rates, so no single factor is printed.
+    [(input.sundayHolidayHours ?? 0) > 0 ? 'Overtime' : overtimeLabel(input.overtimeFactor), input.overtime, 'PAYE', input.paye],
     ['Bonus', input.bonus, 'Loan Deduction', input.loanDeduction],
     ['Incentive Pay', input.incentive, 'Loan Balance', input.loanBalance],
     ['Refund', input.refund, 'Unpaid Leave', input.unpaidLeave],
@@ -394,6 +407,15 @@ export function buildPayslipTemplatePdf(input: PayslipTemplatePdfInput): { doc: 
       doc.text(dedLabel, mid + 2, y)
       doc.text(money(dedAmount), right - 2, y, { align: 'right' })
     }
+    y += 6
+  }
+  if ((input.sundayHolidayHours ?? 0) > 0) {
+    doc.setFont('helvetica', 'italic')
+    doc.setFontSize(8)
+    doc.setTextColor(71, 85, 105)
+    doc.text(`Hours worked on a Sunday or public holiday: ${input.sundayHolidayHours}h (paid in Overtime)`, left + 2, y)
+    doc.setTextColor(15, 23, 42)
+    doc.setFontSize(9)
     y += 6
   }
   doc.setDrawColor(226, 232, 240)

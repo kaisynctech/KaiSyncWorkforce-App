@@ -47,6 +47,11 @@ export const PAYROLL_SETTINGS_DEFAULTS: Omit<PayrollSettings, 'id' | 'company_id
   sdl_registered: false,
   eti_registered: false,
   eti_sez: false,
+  sunday_holiday_mode: 'law',
+  sunday_ordinary_rate: 1.5,
+  sunday_other_rate: 2,
+  holiday_worked_rate: 2,
+  sunday_holiday_above_threshold: false,
 }
 
 type Prefs = Record<string, unknown>
@@ -128,6 +133,12 @@ export function prefsToPayrollSettings(
     sdl_registered: asBool(p.sdl_registered, d.sdl_registered),
     eti_registered: asBool(p.eti_registered, d.eti_registered),
     eti_sez: asBool(p.eti_sez, d.eti_sez),
+    sunday_holiday_mode: p.sunday_holiday_mode === 'more' ? 'more' : 'law',
+    // Company rates can't be lower than the law (1.5×, 2×, 2×).
+    sunday_ordinary_rate: Math.min(5, Math.max(1.5, asNumber(p.sunday_ordinary_rate, d.sunday_ordinary_rate))),
+    sunday_other_rate: Math.min(5, Math.max(2, asNumber(p.sunday_other_rate, d.sunday_other_rate))),
+    holiday_worked_rate: Math.min(5, Math.max(2, asNumber(p.holiday_worked_rate, d.holiday_worked_rate))),
+    sunday_holiday_above_threshold: asBool(p.sunday_holiday_above_threshold, d.sunday_holiday_above_threshold),
   }
 }
 

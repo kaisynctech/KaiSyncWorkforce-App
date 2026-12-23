@@ -26,6 +26,9 @@ export function formatPayrollActionError(message: string): string {
   if (isStepUpRequiredMessage(message)) {
     return 'Step-up verification is required before approving payments. Re-enter your password when prompted.'
   }
+  if (message.includes('SUNDAY_HOLIDAY_BELOW_LAW:')) {
+    return message.slice(message.indexOf('SUNDAY_HOLIDAY_BELOW_LAW:') + 'SUNDAY_HOLIDAY_BELOW_LAW:'.length).trim()
+  }
   if (m.includes('insufficient') || m.includes('permission') || m.includes('not authorized')) {
     return 'You do not have permission to perform this payroll action.'
   }
@@ -414,6 +417,11 @@ export type PayslipLineAmounts = {
   meibcApplied?: boolean
   /** The employee's own medical aid / pension / union lines are already on this payslip. */
   employeeDeductionsApplied?: boolean
+  /**
+   * Sunday / public holiday days (BCEA s16, s18). Saved by the payroll function to payment_approvals.sunday_holiday,
+   * not into the lines; its pay is inside `overtime` (23 Dec 2026).
+   */
+  sundayHoliday?: import('@/lib/payroll/sunday-holiday').SundayHolidayStored | null
 }
 
 export async function savePayslipLines(

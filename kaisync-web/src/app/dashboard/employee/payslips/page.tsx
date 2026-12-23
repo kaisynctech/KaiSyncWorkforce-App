@@ -7,7 +7,7 @@ import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { getCodeSession } from '@/lib/auth/code-session'
 import { loadCompanyWorkspace, loadEmployeeWorkspace } from '@/lib/employee-workspace'
 import { useEmployeeModuleGate } from '@/lib/employee-module-gate'
-import { downloadPayslipTemplatePdf, imageUrlToDataUrl, parsePayslipsRpcJson, type PayslipPdfInput } from '@/lib/payslip-pdf'
+import { downloadPayslipTemplatePdf, imageUrlToDataUrl, parsePayslipsRpcJson, sundayHolidayHoursOf, type PayslipPdfInput } from '@/lib/payslip-pdf'
 import { companyLetterhead } from '@/lib/letterhead'
 import { parseExtraLines } from '@/lib/payslip-extra-lines'
 import {
@@ -190,6 +190,7 @@ export default function PayslipsPage() {
         overtimeFactor: Number(personRow?.overtime_rate) > 0 ? Number(personRow?.overtime_rate) : 1.5,
         regular: amount('regular', payslip.regular_pay),
         overtime: amount('overtime', payslip.overtime_pay),
+        sundayHolidayHours: sundayHolidayHoursOf(lines),
         bonus: amount('bonus', 0),
         incentive: amount('incentive', 0),
         refund: amount('refund', 0),
