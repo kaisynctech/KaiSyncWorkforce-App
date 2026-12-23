@@ -33,6 +33,51 @@ function isStandalone(): boolean {
 
 type Support = 'checking' | 'on' | 'off' | 'blocked' | 'ios_home' | 'unsupported'
 
+async function savePush(ids: () => WorkerIds, sub: PushSubscription) {
+  const { companyId, employeeId, token } = ids()
+  const j = sub.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } }
+  const { error } = await rpc('employee_save_push', {
+    p_company_id: companyId, p_employee_id: employeeId, p_session_token: token,
+    p_endpoint: j.endpoint, p_p256dh: j.keys?.p256dh, p_auth: j.keys?.auth, p_user_agent: navigator.userAgent,
+  })
+  if (error) throw new Error(error.message)
+}
+
+/** Listeners (the reminders bar) told when the Clock button changed the reminders. */
+const REMINDERS_EVENT = 'kaisync:clock-reminders'
+
+/**
+ * Turns clock reminders on for this phone. Call it straight from a tap (the Clock in / out button, 23 Dec 2026):
+ * the phone only shows its "Allow notifications?" question during a tap, so nothing is awaited before asking.
+ */
+export function ensureClockReminders(ids: () => WorkerIds): Promise<Support> {
+  if (typeof window === 'undefined') return Promise.resolve('unsupported')
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return Promise.resolve(isIos() && !isStandalone() ? 'ios_home' : 'unsupported')
+  }
+  if (Notification.permission === 'denied') {
+    window.dispatchEvent(new Event(REMINDERS_EVENT))
+    return Promise.resolve('blocked')
+  }
+  const asked = Notification.permission === 'granted' ? Promise.resolve('granted' as NotificationPermission) : Notification.requestPermission()
+  return asked.then(async perm => {
+    let result: Support = perm === 'denied' ? 'blocked' : 'off'
+    if (perm === 'granted') {
+      try {
+        const reg = await navigator.serviceWorker.ready
+        let sub = await reg.pushManager.getSubscription()
+        if (!sub) {
+          const { data: key } = await rpc('push_public_key', {})
+          if (typeof key === 'string' && key) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) as BufferSource })
+        }
+        if (sub) { await savePush(ids, sub); result = 'on' }
+      } catch { result = 'off' }
+    }
+    window.dispatchEvent(new Event(REMINDERS_EVENT))
+    return result
+  }).catch(() => 'off' as Support)
+}
+
 /** "Get clock reminders" — hidden once this phone has them. */
 export function ReminderSetupBar({ ids, ready }: { ids: () => WorkerIds; ready: boolean }) {
   const [state, setState] = useState<Support>('checking')
@@ -63,15 +108,15 @@ export function ReminderSetupBar({ ids, ready }: { ids: () => WorkerIds; ready: 
   }, [ids])
 
   useEffect(() => { if (ready) void check() }, [ready, check])
+  // The Clock button may have turned them on (or been blocked): look again.
+  useEffect(() => {
+    const again = () => { void check() }
+    window.addEventListener(REMINDERS_EVENT, again)
+    return () => window.removeEventListener(REMINDERS_EVENT, again)
+  }, [check])
 
   async function save(sub: PushSubscription) {
-    const { companyId, employeeId, token } = ids()
-    const j = sub.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } }
-    const { error } = await rpc('employee_save_push', {
-      p_company_id: companyId, p_employee_id: employeeId, p_session_token: token,
-      p_endpoint: j.endpoint, p_p256dh: j.keys?.p256dh, p_auth: j.keys?.auth, p_user_agent: navigator.userAgent,
-    })
-    if (error) throw new Error(error.message)
+    await savePush(ids, sub)
   }
 
   async function turnOn() {
@@ -99,7 +144,7 @@ export function ReminderSetupBar({ ids, ready }: { ids: () => WorkerIds; ready: 
     return (
       <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-[13px] text-blue-800">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold">Get clock reminders on your iPhone</span>
+          <span className="font-semibold">Clock reminders are required: set them up on your iPhone</span>
           <button type="button" onClick={() => setShowIos(v => !v)} className="text-[12px] font-semibold underline">{showIos ? 'Hide' : 'How?'}</button>
         </div>
         {showIos && (
@@ -116,7 +161,7 @@ export function ReminderSetupBar({ ids, ready }: { ids: () => WorkerIds; ready: 
   if (state === 'blocked') {
     return (
       <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-[12.5px] text-amber-800">
-        <b>Clock reminders are blocked on this phone.</b> Open your browser settings → Site settings → Notifications, and allow KaiSync.
+        <b>Clock reminders are required, but they are blocked on this phone.</b> Open your browser settings → Site settings → Notifications, allow KaiSync, then come back.
       </div>
     )
   }
@@ -125,7 +170,7 @@ export function ReminderSetupBar({ ids, ready }: { ids: () => WorkerIds; ready: 
     <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex items-center gap-3">
       <span className="material-icons text-blue-700 text-[20px]">notifications_active</span>
       <p className="flex-1 text-[13px] text-blue-800">
-        <b>Get clock reminders</b> so you never forget to clock in or out.
+        <b>Turn on clock reminders.</b> Your company needs them on, so you never forget to clock in or out.
         {err && <span className="block text-red-600 text-[12px] mt-0.5">{err}</span>}
       </p>
       <button type="button" disabled={busy} onClick={() => void turnOn()} className="h-9 px-3 rounded-lg bg-blue-600 text-white text-[13px] font-semibold disabled:opacity-50 whitespace-nowrap">

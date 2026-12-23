@@ -9,7 +9,7 @@ import { useDashboardBootstrap } from '@/components/DashboardBootstrapContext'
 import { type QueuedPunch, getQueue, enqueue, shouldQueuePunchFailure, isSessionAuthError, SESSION_ENDED_MESSAGE } from '@/lib/punch-queue'
 import { flushQueuedPunchesFor } from '@/lib/punch-replay'
 import { flushClockTrail, logClockStep, type ClockStep } from '@/lib/clock-trail'
-import { FinishTimeCard, LateArrivalCard, ReminderSetupBar, StillWorkingCard } from '@/components/attendance/ClockReminders'
+import { FinishTimeCard, LateArrivalCard, ReminderSetupBar, StillWorkingCard, ensureClockReminders } from '@/components/attendance/ClockReminders'
 import { DailyCheckPrompt } from '@/components/forms/DailyCheckPrompt'
 import {
   loadCompanyWorkspace,
@@ -950,6 +950,9 @@ export default function EmployeeOverviewPage() {
       window.alert('You are marked absent today and cannot clock in.')
       return
     }
+
+    // Clock reminders are required: the Clock button turns them on in the same tap (23 Dec 2026).
+    void ensureClockReminders(workerIds)
 
     setClockError(null)
     setLocationProblem(null)
