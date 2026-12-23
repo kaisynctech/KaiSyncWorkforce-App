@@ -27,7 +27,7 @@ import {
   yearMonthOf,
   type ISODate,
 } from './period.ts'
-import { countDaysInPeriod, isUnpaidLeave } from './leave-days.ts'
+import { countDaysInPeriod, isEmployeeWorkDay, isUnpaidLeave } from './leave-days.ts'
 import { resolveAsOf, type SalaryHistoryEntry } from './salary-resolver.ts'
 import { calculateMonthlyPaye, taxTableFor, type TaxYearTable } from './sars-paye.ts'
 import { mergeYtd, type YtdTotals } from './irp5.ts'
@@ -302,7 +302,8 @@ function countLeaveOnlyDays(
   periodEnd: ISODate,
   sessionDates: Set<string>,
   absentDates: Set<string>,
-  unpaid: boolean
+  unpaid: boolean,
+  countsDay: (d: ISODate) => boolean
 ): number {
   let only = 0
   for (const l of leave) {
@@ -311,7 +312,7 @@ function countLeaveOnlyDays(
     const overlapEnd = l.endDate > periodEnd ? periodEnd : l.endDate
     let d = overlapStart
     while (d <= overlapEnd) {
-      if (!sessionDates.has(d) && !absentDates.has(d)) {
+      if (countsDay(d) && !sessionDates.has(d) && !absentDates.has(d)) {
         if (d === l.startDate && d === l.endDate) {
           if (l.totalDays > 0 && l.totalDays < 1) only += l.totalDays
           else if (l.halfDayStart || l.halfDayEnd) only += 0.5
@@ -331,7 +332,8 @@ function countOverlapLeaveDays(
   periodStart: ISODate,
   periodEnd: ISODate,
   sessionDates: Set<string>,
-  unpaid: boolean
+  unpaid: boolean,
+  countsDay: (d: ISODate) => boolean
 ): number {
   let overlap = 0
   for (const l of leave) {
@@ -340,7 +342,7 @@ function countOverlapLeaveDays(
     const overlapEnd = l.endDate > periodEnd ? periodEnd : l.endDate
     let d = overlapStart
     while (d <= overlapEnd) {
-      if (sessionDates.has(d)) {
+      if (countsDay(d) && sessionDates.has(d)) {
         if (d === l.startDate && d === l.endDate) {
           if (l.totalDays > 0 && l.totalDays < 1) overlap += l.totalDays
           else if (l.halfDayStart || l.halfDayEnd) overlap += 0.5
@@ -538,6 +540,10 @@ export function calculate(input: CalculationInput): CalculationResult | null {
   const allowOt = payBasis !== 'monthly_salary' || policy.allowOvertimeForSalary
   const overtimeHours = allowOt ? closedSessions.reduce((s, x) => s + x.overtimeHours, 0) : 0
 
+  // Leave only uses the employee's own work days that are not public holidays (same rule as leave requests).
+  const holidaySet = new Set(policy.publicHolidays)
+  const leaveCountsDay = (d: ISODate) => isEmployeeWorkDay(d, emp.workDaysWeekly) && !holidaySet.has(d)
+
   let paidLeaveDays = 0
   let unpaidLeaveDays = 0
   if (input.leaveOverride) {
@@ -553,7 +559,8 @@ export function calculate(input: CalculationInput): CalculationResult | null {
         input.periodEnd,
         l.halfDayStart,
         l.halfDayEnd,
-        l.totalDays
+        l.totalDays,
+        leaveCountsDay
       )
       if (isUnpaidLeave(l.leaveType)) unpaidLeaveDays += days
       else paidLeaveDays += days
@@ -562,14 +569,15 @@ export function calculate(input: CalculationInput): CalculationResult | null {
 
   const paidLeaveOnlyDays = input.leaveOverride
     ? input.leaveOverride.paidDays
-    : countLeaveOnlyDays(input.leave, input.periodStart, input.periodEnd, sessionDates, absentDates, false)
+    : countLeaveOnlyDays(input.leave, input.periodStart, input.periodEnd, sessionDates, absentDates, false, leaveCountsDay)
   const overlapLeaveDays = input.leaveOverride
     ? 0
-    : countOverlapLeaveDays(input.leave, input.periodStart, input.periodEnd, sessionDates, false)
+    : countOverlapLeaveDays(input.leave, input.periodStart, input.periodEnd, sessionDates, false, leaveCountsDay)
   const absentDays = input.absentDaysOverride ?? absentDates.size
 
-  const holidaysInPeriod = policy.publicHolidays.filter(
-    h => h >= input.periodStart && h <= input.periodEnd && !sessionDates.has(h) && !absentDates.has(h)
+  // A public holiday is paid when it falls on a day the employee would normally work (BCEA s18).
+  const holidaysInPeriod = [...holidaySet].filter(
+    h => h >= input.periodStart && h <= input.periodEnd && isEmployeeWorkDay(h, emp.workDaysWeekly) && !sessionDates.has(h) && !absentDates.has(h)
   )
 
   const earnings: PayrollLineItem[] = []

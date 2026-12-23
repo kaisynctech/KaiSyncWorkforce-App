@@ -161,6 +161,8 @@ export function calculatePayslip(input: {
   ytdPrior?: { gross_pay: number; paye: number; uif: number; net_pay: number }
   /** SARS figures by tax year (payroll_tax_years); built-in copy when missing. */
   taxYears?: TaxYearTable[] | null
+  /** South African public holidays in the period (sa_public_holidays: the Act's days, Sunday->Monday, declared days). */
+  publicHolidays?: string[] | null
 }): EnginePayslip | null {
   const emp = input.employee
   const settings = input.settings
@@ -168,7 +170,13 @@ export function calculatePayslip(input: {
   const dailyHours = emp.daily_hours && emp.daily_hours > 0 ? emp.daily_hours : 8
 
   const snapshot = buildEmployeeSnapshot(emp, dailyHours)
-  const policy = { ...buildPolicyFromSettings(settings), taxYears: input.taxYears ?? null }
+  const basePolicy = buildPolicyFromSettings(settings)
+  // Public holidays: the South African list from the server plus any extra dates in Payroll settings.
+  const policy = {
+    ...basePolicy,
+    publicHolidays: [...new Set([...basePolicy.publicHolidays, ...(input.publicHolidays ?? [])])].sort(),
+    taxYears: input.taxYears ?? null,
+  }
   const sessions = buildTemplateAwareSessions(
     input.punches,
     emp.id,

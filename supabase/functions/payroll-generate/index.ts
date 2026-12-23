@@ -257,6 +257,13 @@ function isEligibleForPeriod(emp: EmployeeRow, periodStart: string, periodEnd: s
   return true
 }
 
+/** South African public holidays in the period, from the database (same list leave requests use). */
+async function loadPublicHolidays(admin: SupabaseClient, periodStart: string, periodEnd: string): Promise<string[]> {
+  const { data, error } = await admin.rpc('sa_public_holidays', { p_from: periodStart, p_to: periodEnd })
+  if (error) throw new Error(`Could not load public holidays: ${error.message}`)
+  return ((data ?? []) as { day: string }[]).map(r => String(r.day).slice(0, 10))
+}
+
 async function loadSettings(
   userClient: SupabaseClient,
   companyId: string
@@ -587,6 +594,7 @@ async function handleGenerate(
   // SARS figures by tax year (payroll_tax_years). If the table can't be read the built-in copy is used.
   const { data: taxRows } = await admin.from('payroll_tax_years').select('*')
   const taxYears = ((taxRows ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
+  const publicHolidays = await loadPublicHolidays(admin, periodStart, periodEnd)
 
   const year = periodStart.slice(0, 4)
   const priorFrom = `${Number(year) - 2}${periodStart.slice(4)}`
@@ -714,6 +722,7 @@ async function handleGenerate(
       salaryHistory,
       ytdPrior,
       taxYears,
+      publicHolidays,
     })
     if (!slip) { skipped++; continue }
 
@@ -886,6 +895,9 @@ async function handleRecalculate(
     .gte('date_time', `${payment.period_start}T00:00:00`)
     .lte('date_time', `${payment.period_end}T23:59:59`)
 
+  const { data: taxRows } = await admin.from('payroll_tax_years').select('*')
+  const taxYears = ((taxRows ?? []) as Record<string, unknown>[]).map(taxYearFromRow).filter((t): t is TaxYearTable => t != null)
+  const publicHolidays = await loadPublicHolidays(admin, payment.period_start, payment.period_end)
   const [leaveRecords, salaryHistory, ytdPrior, absences, templates] = await Promise.all([
     loadLeaveRecordsInPeriod(admin, companyId, payment.employee_id, payment.period_start, payment.period_end),
     loadSalaryHistory(admin, companyId, payment.employee_id),
@@ -936,6 +948,8 @@ async function handleRecalculate(
     shiftTemplate,
     salaryHistory,
     ytdPrior,
+    taxYears,
+    publicHolidays,
   })
   if (!slip) return json({ ok: false, error: 'Could not calculate payslip for this employee/period.' }, 400)
 

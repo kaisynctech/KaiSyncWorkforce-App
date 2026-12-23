@@ -8,6 +8,21 @@ export function isUnpaidLeave(leaveType: string): boolean {
   return leaveType.trim().toLowerCase() === 'unpaid leave'
 }
 
+/** ISO weekday: Monday = 1 ... Sunday = 7. */
+export function isoWeekday(d: ISODate): number {
+  const wd = new Date(`${d}T00:00:00Z`).getUTCDay()
+  return wd === 0 ? 7 : wd
+}
+
+/**
+ * A day the employee would normally work: work days per week 5 = Monday to Friday, 6 = Monday to Saturday,
+ * 4 = Monday to Thursday, 7 = every day. Anything else counts as 5.
+ */
+export function isEmployeeWorkDay(d: ISODate, workDaysWeekly: number): boolean {
+  const n = Number.isFinite(workDaysWeekly) && workDaysWeekly >= 1 && workDaysWeekly <= 7 ? Math.round(workDaysWeekly) : 5
+  return isoWeekday(d) <= n
+}
+
 export function countDaysInPeriod(
   start: ISODate,
   end: ISODate,
@@ -15,19 +30,25 @@ export function countDaysInPeriod(
   periodEnd: ISODate,
   halfDayStart: boolean,
   halfDayEnd: boolean,
-  totalDaysHint: number
+  totalDaysHint: number,
+  /** Leave only uses the employee's work days that are not public holidays. Omit to count every day (old behaviour). */
+  countsDay?: (d: ISODate) => boolean
 ): number {
   const overlapStart = start < periodStart ? periodStart : start
   const overlapEnd = end > periodEnd ? periodEnd : end
   if (overlapEnd < overlapStart) return 0
 
   if (overlapStart === overlapEnd && overlapStart === start && overlapEnd === end && totalDaysHint > 0) {
-    return totalDaysHint
+    return countsDay && !countsDay(start) ? 0 : totalDaysHint
   }
 
   let days = 0
   let d = overlapStart
   while (d <= overlapEnd) {
+    if (countsDay && !countsDay(d)) {
+      d = addDaysISO(d, 1)
+      continue
+    }
     if (d === start && d === end) {
       if (totalDaysHint > 0 && totalDaysHint < 1) days += totalDaysHint
       else if (halfDayStart || halfDayEnd) days += 0.5
