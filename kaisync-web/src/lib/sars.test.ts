@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest'
+import { emp201DueDate, emp201Totals, sarsReadiness, sarsTaxYear, taxYearMonths, type SarsSlip } from './sars'
+
+const slip = (o: Partial<SarsSlip>): SarsSlip => ({ id: 'x', employee_id: 'e', status: 'approved', period_start: '2026-12-01', period_end: '2026-12-31',
+  gross_pay: 0, paye_amount: 0, uif_employee: 0, uif_employer: 0, sdl_amount: 0, eti_amount: 0, ...o })
+
+describe('EMP201 totals', () => {
+  it('adds approved and paid payslips, counts pending, leaves out rejected', () => {
+    const t = emp201Totals([
+      slip({ paye_amount: '1299.07', uif_employee: '158.58', uif_employer: '158.58', sdl_amount: 158.58, gross_pay: 15858.2 }),
+      slip({ status: 'paid', paye_amount: 700, uif_employee: 100, uif_employer: 100, eti_amount: 50, gross_pay: 10000 }),
+      slip({ status: 'pending', paye_amount: 999 }),
+      slip({ status: 'rejected', paye_amount: 999 }),
+    ])
+    expect(t).toMatchObject({ paye: 1999.07, uif: 517.16, sdl: 158.58, eti: 50, count: 2, pending: 1, gross: 25858.2 })
+    expect(t.due).toBe(2624.81)
+  })
+  it('never goes below zero when ETI is bigger', () => {
+    expect(emp201Totals([slip({ paye_amount: 10, eti_amount: 500 })]).due).toBe(0)
+  })
+})
+
+describe('EMP201 due date', () => {
+  it('is the 7th of the next month', () => { expect(emp201DueDate('2026-12-31')).toBe('2027-01-07') })
+  it('moves to Friday when the 7th is a Saturday or Sunday', () => {
+    expect(emp201DueDate('2027-01-31')).toBe('2027-02-05') // 7 Feb 2027 is a Sunday
+    expect(emp201DueDate('2026-10-31')).toBe('2026-11-06') // 7 Nov 2026 is a Saturday
+  })
+})
+
+describe('tax year', () => {
+  it('March to February', () => {
+    expect(sarsTaxYear('2026-12-01')).toEqual({ year: 2027, start: '2026-03-01', end: '2027-02-28' })
+    expect(sarsTaxYear('2027-02-10').year).toBe(2027)
+    expect(sarsTaxYear('2027-03-01').year).toBe(2028)
+    expect(sarsTaxYear('2028-01-01').end).toBe('2028-02-29')
+  })
+  it('lists the months from March', () => {
+    const m = taxYearMonths(2027)
+    expect(m[0]).toBe('2026-03-01'); expect(m[9]).toBe('2026-12-01'); expect(m[11]).toBe('2027-02-01')
+  })
+})
+
+describe('before you file', () => {
+  const base = { sdlRegistered: false, payeReference: '7123', uifReference: 'U123', sdlReference: '', averageMonthlyGross: 30000, people: [] }
+  it('flags SDL when pay is over R500 000 a year and SDL is off', () => {
+    expect(sarsReadiness({ ...base, averageMonthlyGross: 227000 }).map(i => i.key)).toContain('sdl')
+    expect(sarsReadiness({ ...base, averageMonthlyGross: 41000 }).map(i => i.key)).not.toContain('sdl')
+    expect(sarsReadiness({ ...base, sdlRegistered: true, sdlReference: 'L1', averageMonthlyGross: 227000 }).map(i => i.key)).not.toContain('sdl')
+  })
+  it('lists missing reference numbers', () => {
+    expect(sarsReadiness({ ...base, payeReference: '', uifReference: '' }).find(i => i.key === 'refs')?.title).toBe('No PAYE or UIF reference number')
+    expect(sarsReadiness({ ...base, sdlRegistered: true }).find(i => i.key === 'refs')?.title).toBe('No SDL reference number')
+  })
+  it('lists people missing tax number, ID or address, but not contractors', () => {
+    const issues = sarsReadiness({ ...base, people: [
+      { id: '1', name: 'A', tax_number: '', id_number: '9001015009087', address: 'x' },
+      { id: '2', name: 'B', tax_number: '0123456789', id_number: '', address: '' },
+      { id: '3', name: 'C', worker_type: 'contractor' },
+    ] })
+    expect(issues.find(i => i.key === 'tax')?.people).toEqual(['A'])
+    expect(issues.find(i => i.key === 'id')?.title).toBe('1 person has no ID number · 1 has no address')
+  })
+})

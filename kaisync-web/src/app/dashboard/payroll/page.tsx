@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+
 import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
 import { useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -38,7 +40,6 @@ import {
 } from '@/lib/payroll'
 import { isOnPayrollRoster, payrollRosterGap, type PayrollGeneratePreview } from '@/lib/payroll-readiness'
 import { formatBankPaymentFile, resolveBankPaymentReference, type BankFormat } from '@/lib/payroll/bank-export'
-import { buildForTaxYear, taxYearFor, toCsvRows } from '@/lib/payroll/irp5'
 
 // Matches actual `payment_approvals` table columns
 type PayrollRecord = {
@@ -487,55 +488,6 @@ export default function PayrollPage() {
     downloadCSV(csv, `bank_${bankFormat}_${dateFrom}.csv`)
   }
 
-  function exportIRP5CSV() {
-    const { start: tyStart } = taxYearFor(dateTo)
-    const taxYearStartYear = Number(tyStart.slice(0, 4))
-    const byEmp = new Map<string, {
-      name: string
-      idNumber: string | null
-      taxNumber: string | null
-      payslips: {
-        periodEnd: string
-        status: string
-        grossPay: number
-        netPay: number
-        deductions: number
-        deductionLines: { label: string; amount: number }[]
-      }[]
-    }>()
-
-    for (const p of filtered.filter(x => x.status === 'approved' || x.status === 'paid')) {
-      const emp = p.employee
-      const name = emp ? `${emp.name} ${emp.surname}`.trim() : p.employee_id
-      const key = p.employee_id
-      if (!byEmp.has(key)) {
-        byEmp.set(key, {
-          name,
-          idNumber: emp?.id_number ?? null,
-          taxNumber: emp?.tax_number ?? null,
-          payslips: [],
-        })
-      }
-      byEmp.get(key)!.payslips.push({
-        periodEnd: p.period_end,
-        status: p.status,
-        grossPay: p.gross_pay ?? 0,
-        netPay: p.net_pay ?? 0,
-        deductions: p.deductions ?? 0,
-        deductionLines: (p.deductions_breakdown ?? []).map(l => ({
-          label: l.label ?? '',
-          amount: Number(l.amount ?? 0),
-        })),
-      })
-    }
-
-    const records = buildForTaxYear(taxYearStartYear, [...byEmp.values()])
-    const header = 'Employee,ID Number,Tax Number,YTD Gross (R),YTD PAYE (R),YTD UIF (R),YTD Net (R),Payslip Count'
-    const rows = toCsvRows(records).map(r =>
-      r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')
-    )
-    downloadCSV([header, ...rows].join('\n'), `IRP5_${taxYearStartYear}.csv`)
-  }
 
   // ── Derived ────────────────────────────────────────────────────────────────
 
@@ -798,19 +750,14 @@ export default function PayrollPage() {
             </section>
             <section className="card p-4 flex flex-col gap-3">
               <div>
-                <p className="text-[14px] font-semibold text-text-primary">IRP5</p>
+                <p className="text-[14px] font-semibold text-text-primary">SARS</p>
                 <p className="text-[12px] text-text-secondary mt-1">
-                  Year-to-date totals for the tax year that contains {dateTo}, from approved and paid payslips in this view.
+                  The EMP201 for each month, what to fix before filing, and (from April 2027) IRP5 certificates.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={exportIRP5CSV}
-                disabled={filtered.length === 0}
-                className="mt-auto h-9 px-3 text-[12px] rounded-md bg-surface-dark border border-border text-text-primary disabled:opacity-40"
-              >
-                Download IRP5
-              </button>
+              <Link href="/dashboard/payroll/sars" className="mt-auto h-9 px-3 text-[12px] rounded-md bg-surface-dark border border-border text-text-primary inline-flex items-center justify-center">
+                Open SARS
+              </Link>
             </section>
           </div>
         </div>

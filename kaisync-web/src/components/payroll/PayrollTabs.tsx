@@ -2,11 +2,12 @@
 
 import Link from 'next/link'
 
-export type PayrollSection = 'payslips' | 'bank' | 'leave' | 'claims' | 'settings'
+export type PayrollSection = 'payslips' | 'bank' | 'sars' | 'leave' | 'claims' | 'settings'
 
 const TABS: { id: PayrollSection; label: string; href: string }[] = [
   { id: 'payslips', label: 'Payslips', href: '/dashboard/payroll?tab=payslips' },
-  { id: 'bank', label: 'Bank & tax', href: '/dashboard/payroll?tab=bank' },
+  { id: 'bank', label: 'Bank files', href: '/dashboard/payroll?tab=bank' },
+  { id: 'sars', label: 'SARS', href: '/dashboard/payroll/sars' },
   { id: 'leave', label: 'Leave balances', href: '/dashboard/payroll?tab=leave' },
   { id: 'claims', label: 'Claims', href: '/dashboard/payroll/claims' },
   { id: 'settings', label: 'Settings', href: '/dashboard/payroll/settings' },
@@ -14,7 +15,7 @@ const TABS: { id: PayrollSection; label: string; href: string }[] = [
 
 export function PayrollTabs({ active, className = 'mt-2' }: { active: PayrollSection; className?: string }) {
   return (
-    <div className={`flex gap-1 bg-surface border border-divider rounded-md p-1 w-fit ${className}`}>
+    <div className={`flex flex-wrap gap-1 bg-surface border border-divider rounded-md p-1 w-fit ${className}`}>
       {TABS.map(tab => (
         <Link
           key={tab.id}
