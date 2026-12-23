@@ -22,11 +22,13 @@ export function uifFor(base: number, ratePercent: number, ceiling: number): numb
  * is replaced by UIF on pay after unpaid leave. A fixed UIF, an exempt employee, nil UIF (contractors)
  * or a UIF a person typed is kept as it is.
  */
-export function autoUif(current: number, o: { gross: number; taxable: number; ratePercent: number; ceiling: number; fixed: number; exempt: boolean }): number {
+export function autoUif(current: number, o: { gross: number; taxable: number; ratePercent: number; ceiling: number; fixed: number; exempt: boolean; previousTaxable?: number }): number {
   if (o.exempt || o.fixed > 0 || current <= 0) return current
   const onGross = uifFor(o.gross, o.ratePercent, o.ceiling)
   const onTaxable = uifFor(o.taxable, o.ratePercent, o.ceiling)
-  if (Math.abs(current - onGross) < 0.05 || Math.abs(current - onTaxable) < 0.05) return onTaxable
+  // Worked out on the pay before the unpaid leave changed: automatic too.
+  const onPrevious = o.previousTaxable !== undefined ? uifFor(o.previousTaxable, o.ratePercent, o.ceiling) : NaN
+  if (Math.abs(current - onGross) < 0.05 || Math.abs(current - onTaxable) < 0.05 || Math.abs(current - onPrevious) < 0.05) return onTaxable
   return current
 }
 

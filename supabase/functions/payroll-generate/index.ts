@@ -268,12 +268,16 @@ function payeFromCurrentTables(
   const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, allowances, { table })
   // Figures worked out on gross before 23 Dec 2026 (unpaid leave not taken off) are automatic too.
   const sarsOnGross = calculateMonthlyPaye(gross - Math.min(typed.bonus, gross), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, gross) })
+  // And figures worked out on the pay before the unpaid leave line followed a leave change.
+  const prevTaxable = taxablePay(gross, typed.unpaidLeave)
+  const sarsOnPrevious = calculateMonthlyPaye(prevTaxable - Math.min(typed.bonus, prevTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, prevTaxable) })
   const automatic = Boolean(opts?.forceAutoPaye) || Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
     || Math.abs(typed.paye - bonusAsMonthly) < 0.05 || Math.abs(typed.paye - sarsOnGross) < 0.05 || Math.abs(typed.paye - sarsPaye) < 0.05
+    || Math.abs(typed.paye - sarsOnPrevious) < 0.05
   const paye = automatic ? sarsPaye : typed.paye
   const uifRate = Number(emp?.uif_rate_percent ?? 0) > 0 ? Number(emp?.uif_rate_percent) : (opts?.uifRatePercent ?? 1)
   const uif = opts
-    ? autoUif(typed.uif, { gross, taxable, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt) })
+    ? autoUif(typed.uif, { gross, taxable, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt), previousTaxable: prevTaxable })
     : typed.uif
   const deductions = Math.round((uif + paye + typed.loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100

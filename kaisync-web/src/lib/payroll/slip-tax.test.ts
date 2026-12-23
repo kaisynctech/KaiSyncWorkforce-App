@@ -30,6 +30,15 @@ describe('tax on pay after unpaid leave', () => {
   })
 })
 
+describe('unpaid leave changed after tax was worked out', () => {
+  it('Katlego: UIF R111.50 on R11 150 goes back to R177.12 when the R11 150 unpaid leave is cancelled', () => {
+    expect(autoUif(111.5, { gross: 22300, taxable: 22300, ratePercent: 1, ceiling: 17712, fixed: 0, exempt: false, previousTaxable: 11150 })).toBe(177.12)
+  })
+  it('a typed UIF stays', () => {
+    expect(autoUif(100, { gross: 22300, taxable: 22300, ratePercent: 1, ceiling: 17712, fixed: 0, exempt: false, previousTaxable: 11150 })).toBe(100)
+  })
+})
+
 describe('unpaid leave line follows approved leave', () => {
   it('leave cancelled: 13 days at R857.69 come off', () => {
     expect(unpaidLeaveAfterLeaveChange(11150, 13, 0, 857.6923076923077)).toBe(0)

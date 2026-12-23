@@ -1222,6 +1222,12 @@ export default function PayslipDetailPage() {
     // PAYE worked out on gross before 23 Dec 2026 (unpaid leave not taken off) is automatic too.
     const grossBonus = Math.min(moneyValue(next.bonus), gross)
     const payeOnGross = calculateMonthlyPaye(gross - grossBonus, dateOfBirth, null, payeAllowances, { table, bonus: grossBonus })
+    // So is PAYE worked out before the unpaid leave amount was changed on this page.
+    const prevKey = autoApplied.current?.startsWith(`${payment.id}|`) ? autoApplied.current.split('|') : null
+    const prevUnpaid = prevKey && prevKey.length > 3 ? moneyValue(prevKey[3]) : null
+    const prevTaxable = prevUnpaid !== null ? taxablePay(gross, prevUnpaid) : undefined
+    const prevBonus = prevTaxable !== undefined ? Math.min(moneyValue(next.bonus), prevTaxable) : 0
+    const payeOnPrevious = prevTaxable !== undefined ? calculateMonthlyPaye(prevTaxable - prevBonus, dateOfBirth, null, payeAllowances, { table, bonus: prevBonus }) : NaN
     const currentPaye = moneyValue(next.paye)
     const flatEighteen = Math.round(gross * 0.18 * 100) / 100
     const previousGross = gross - moneyValue(next.overtime) + moneyValue(lines.overtime)
@@ -1234,6 +1240,7 @@ export default function PayslipDetailPage() {
     const plainTables = calculateMonthlyPaye(gross, dateOfBirth, null, undefined, { table })
     const automatic = saved == null
       || Math.abs(currentPaye - payeOnGross) < 0.05
+      || Math.abs(currentPaye - payeOnPrevious) < 0.05
       || Math.abs(currentPaye - flatEighteen) < 0.05
       || Math.abs(currentPaye - previousSars) < 0.05
       || Math.abs(currentPaye - plainTables) < 0.05
@@ -1250,6 +1257,7 @@ export default function PayslipDetailPage() {
       ceiling: uifCeiling,
       fixed: personPay.uif_fixed_amount,
       exempt: personPay.uif_exempt,
+      previousTaxable: prevTaxable,
     })
     if (Math.abs(uif - currentUif) >= 0.01) {
       next = { ...next, uif: moneyText(uif) }
