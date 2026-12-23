@@ -283,7 +283,11 @@ function payeFromCurrentTables(
   const paye = automatic ? sarsPaye : typed.paye
   const uifRate = Number(emp?.uif_rate_percent ?? 0) > 0 ? Number(emp?.uif_rate_percent) : (opts?.uifRatePercent ?? 1)
   const uif = opts
-    ? autoUif(typed.uif, { gross, taxable, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt), previousTaxable: prevTaxable })
+    ? autoUif(typed.uif, {
+        gross, taxable, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt), previousTaxable: prevTaxable,
+        // The pay the saved lines had before overtime / Sunday and public holiday pay changed (23 Dec 2026).
+        previousTaxables: [taxablePay(typed.gross, typed.unpaidLeave)],
+      })
     : typed.uif
   const deductions = Math.round((uif + paye + typed.loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
   const net = Math.round(Math.max(0, gross - deductions) * 100) / 100
@@ -1211,9 +1215,11 @@ async function handleSaveLines(
 
   const daily = Number(emp?.daily_rate) || 0
   const hourly = Number(emp?.hourly_rate) || 0
+  // The UIF on a payslip is kept as the person's fixed UIF only when HR typed it (23 Dec 2026). Copying it on every
+  // save froze UIF at an old amount when pay changed.
   const employeeUpdate = {
     monthly_salary: totals.regular,
-    uif_fixed_amount: lineAmount(body.lines.uif),
+    ...((body.lines as Record<string, unknown>).uifTyped === true ? { uif_fixed_amount: lineAmount(body.lines.uif) } : {}),
   }
   const { error: salaryErr } = await admin
     .from('employees')

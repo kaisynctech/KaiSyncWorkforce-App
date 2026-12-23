@@ -422,6 +422,8 @@ export type PayslipLineAmounts = {
    * not into the lines; its pay is inside `overtime` (23 Dec 2026).
    */
   sundayHoliday?: import('@/lib/payroll/sunday-holiday').SundayHolidayStored | null
+  /** HR typed a different UIF on this payslip: keep it as the person's fixed UIF. Otherwise it isn't stored. */
+  uifTyped?: boolean
 }
 
 export async function savePayslipLines(

@@ -63,3 +63,16 @@ describe('unpaid leave line follows approved leave', () => {
     expect(unpaidLeaveAfterLeaveChange(0, 0, 2, 500)).toBe(1000)
   })
 })
+
+describe('autoUif after overtime or Sunday / public holiday pay changes (23 Dec 2026)', () => {
+  it('a UIF frozen at the pay before overtime went up follows the new pay', () => {
+    // Zodwa Cele: R11,000 salary, UIF R110 saved; Sunday / public holiday pay R1,116.92 added.
+    expect(autoUif(110, { gross: 12116.92, taxable: 12116.92, ratePercent: 1, ceiling: 17712, fixed: 110, exempt: false, previousTaxables: [11000] })).toBe(121.17)
+  })
+  it('without the earlier pay it stays (could be a UIF HR set)', () => {
+    expect(autoUif(110, { gross: 12116.92, taxable: 12116.92, ratePercent: 1, ceiling: 17712, fixed: 110, exempt: false })).toBe(110)
+  })
+  it('a UIF HR set to something else stays', () => {
+    expect(autoUif(95, { gross: 12116.92, taxable: 12116.92, ratePercent: 1, ceiling: 17712, fixed: 95, exempt: false, previousTaxables: [11000] })).toBe(95)
+  })
+})

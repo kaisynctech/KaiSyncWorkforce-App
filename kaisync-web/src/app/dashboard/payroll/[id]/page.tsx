@@ -398,6 +398,8 @@ export default function PayslipDetailPage() {
   const [shDraft, setShDraft] = useState<Record<string, string>>({})
   const [shRecords, setShRecords] = useState<PayRecord[]>([])
   const shSavedKey = useRef<string | null>(null)
+  // HR typed a different UIF on this payslip: only then is it kept as the person's fixed UIF (23 Dec 2026).
+  const uifTypedRef = useRef(false)
   const shSavedTotal = useRef(0)
   const shStoredRef = useRef<SundayHolidayStored | null>(null)
   const [daysLoading, setDaysLoading] = useState(false)
@@ -1288,11 +1290,13 @@ export default function PayslipDetailPage() {
       meibcApplied: extra.meibcApplied,
       employeeDeductionsApplied: true,
       ...(shReady ? { sundayHoliday: shStoredRef.current } : {}),
+      uifTyped: uifTypedRef.current,
     }, {
       payFullBaseSalary: flags?.payFull ?? payFullSalary,
       waivePenalties: flags?.waive ?? waivePenalties,
     })
     setBusy(false)
+    if (result.ok) uifTypedRef.current = false
     if (result.ok && shReady) {
       shSavedKey.current = sundayHolidayKey(shStoredRef.current?.days ?? [])
       shSavedTotal.current = shStoredRef.current?.total ?? 0
@@ -1428,6 +1432,8 @@ export default function PayslipDetailPage() {
       fixed: personPay.uif_fixed_amount,
       exempt: personPay.uif_exempt,
       previousTaxable: prevTaxable,
+      // UIF worked out on the pay before overtime / Sunday and public holiday pay changed is automatic too.
+      previousTaxables: [taxablePay(previousGross, moneyValue(next.unpaidLeave))],
     })
     if (Math.abs(uif - currentUif) >= 0.01) {
       next = { ...next, uif: moneyText(uif) }
@@ -1653,6 +1659,7 @@ export default function PayslipDetailPage() {
             onChange={e => setLines(current => ({ ...current, [key]: e.target.value }))}
             onBlur={e => {
               const next = { ...lines, [key]: moneyText(moneyValue(e.target.value)) }
+              if (key === 'uif' && Math.abs(moneyValue(next.uif) - moneyValue(lines.uif)) >= 0.005) uifTypedRef.current = true
               let deductions = extraRef.current.deductions
               if (key === 'regular') {
                 deductions = syncMeibcSickPay(deductions, moneyValue(lines.regular), moneyValue(next.regular))

@@ -28,15 +28,28 @@ export function uifFor(base: number, ratePercent: number, ceiling: number): numb
  * is replaced by UIF on pay after unpaid leave. A fixed UIF set by HR (different from the normal UIF on full pay),
  * an exempt employee, nil UIF (contractors) or a UIF a person typed is kept as it is.
  */
-export function autoUif(current: number, o: { gross: number; taxable: number; ratePercent: number; ceiling: number; fixed: number; exempt: boolean; previousTaxable?: number }): number {
+export function autoUif(current: number, o: {
+  gross: number
+  taxable: number
+  ratePercent: number
+  ceiling: number
+  fixed: number
+  exempt: boolean
+  previousTaxable?: number
+  /** Pay the payslip had before this change (unpaid leave, overtime, Sunday / public holiday pay), 23 Dec 2026. */
+  previousTaxables?: number[]
+}): number {
   const onGross = uifFor(o.gross, o.ratePercent, o.ceiling)
-  // A fixed UIF equal to the normal UIF on full pay was copied from a saved payslip, not set by HR: treat it as automatic.
-  const realFixed = o.fixed > 0 && Math.abs(o.fixed - onGross) >= 0.05
+  const previous = [...(o.previousTaxable !== undefined ? [o.previousTaxable] : []), ...(o.previousTaxables ?? [])]
+    .filter(t => Number.isFinite(t))
+    .map(t => uifFor(t, o.ratePercent, o.ceiling))
+  // A fixed UIF equal to the normal UIF on full pay, or on the payslip's pay before this change, was copied from a
+  // saved payslip, not set by HR: treat it as automatic.
+  const realFixed = o.fixed > 0 && Math.abs(o.fixed - onGross) >= 0.05 && !previous.some(u => Math.abs(o.fixed - u) < 0.05)
   if (o.exempt || realFixed || current <= 0) return current
   const onTaxable = uifFor(o.taxable, o.ratePercent, o.ceiling)
-  // Worked out on the pay before the unpaid leave changed: automatic too.
-  const onPrevious = o.previousTaxable !== undefined ? uifFor(o.previousTaxable, o.ratePercent, o.ceiling) : NaN
-  if (Math.abs(current - onGross) < 0.05 || Math.abs(current - onTaxable) < 0.05 || Math.abs(current - onPrevious) < 0.05) return onTaxable
+  // Worked out on the pay before the change: automatic too.
+  if (Math.abs(current - onGross) < 0.05 || Math.abs(current - onTaxable) < 0.05 || previous.some(u => Math.abs(current - u) < 0.05)) return onTaxable
   return current
 }
 
