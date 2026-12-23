@@ -1411,11 +1411,13 @@ export default function PayslipDetailPage() {
       }
     }
     const shMoved = Math.abs(shSavedTotal.current - shTotal) >= 0.005
-    if ((targetOvertime > 0 || offsetChangedPay || shMoved || own !== null) && Math.abs(moneyValue(next.overtime) - targetOvertime) >= 0.01) {
+    // Own total set, or just put back to the worked-out total: the Overtime line follows.
+    const ownMoved = own !== overtimeOwnSaved.current
+    if ((targetOvertime > 0 || offsetChangedPay || shMoved || own !== null || ownMoved) && Math.abs(moneyValue(next.overtime) - targetOvertime) >= 0.01) {
       next = { ...next, overtime: moneyText(targetOvertime) }
       changed = true
     }
-    if (own !== overtimeOwnSaved.current) changed = true
+    if (ownMoved) changed = true
     if (shChanged) changed = true
     const gross = moneyValue(next.regular) + moneyValue(next.overtime) + moneyValue(next.bonus) + moneyValue(next.incentive) + moneyValue(next.refund) + sumExtra(extraRef.current.earnings)
     // PAYE and UIF are on pay after unpaid leave (23 Dec 2026).
