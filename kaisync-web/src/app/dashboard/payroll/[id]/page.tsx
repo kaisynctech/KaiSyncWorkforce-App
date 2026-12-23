@@ -37,7 +37,7 @@ const SH_RANGE_LABEL: Record<SundayHolidayRow['kind'], string> = {
   both: 'Sunday and public holiday',
 }
 
-type PayRecord = { id: string; created_at: string; actor: string; message: string; event: string }
+type PayRecord = { id: string; created_at: string; actor: string; message: string; event: string; day: string | null }
 
 /** What decides whether the stored Sunday / public holiday days need saving again. */
 function sundayHolidayKey(days: { date: string; legal: number; paid: number; rule?: string | null; reason?: string | null; detail?: string | null }[]): string {
@@ -125,7 +125,7 @@ const PAYSLIP_COLORS: Record<string, { bg: string; fg: string }> = {
 }
 const PAYSLIP_TEMPLATE_SELECT = SHIFT_TEMPLATE_NAMED_SELECT
 
-type SlipTab = 'pay' | 'timesheet' | 'schedule' | 'attention'
+type SlipTab = 'pay' | 'leave' | 'timesheet' | 'schedule' | 'attention'
 
 function clockRange(start?: string | null, end?: string | null): string | null {
   if (!start || !end) return null
@@ -406,6 +406,9 @@ export default function PayslipDetailPage() {
   const [daysError, setDaysError] = useState<string | null>(null)
   const [templateLabel, setTemplateLabel] = useState<string | null>(null)
   const [slipTab, setSlipTab] = useState<SlipTab>('pay')
+  // Pay record and audit trail open on a tap, to keep the payslip short (23 Dec 2026).
+  const [payRecordOpen, setPayRecordOpen] = useState(false)
+  const [auditOpen, setAuditOpen] = useState(false)
   // Payroll follows attendance: a pending payslip is worked out again when its attendance changed since.
   const attendanceCheckedRef = useRef(false)
   const [payUpdatedNote, setPayUpdatedNote] = useState(false)
@@ -1193,7 +1196,7 @@ export default function PayslipDetailPage() {
     const supabase = createClient()
     const { data } = await supabase
       .from('payroll_pay_records' as never)
-      .select('id, created_at, actor, message, event')
+      .select('id, created_at, actor, message, event, day')
       .eq('payment_approval_id', id)
       .order('created_at', { ascending: true })
     setShRecords(((data ?? []) as unknown as PayRecord[]))
@@ -1732,9 +1735,10 @@ export default function PayslipDetailPage() {
               ? `${fmtDate(payment.period_start)} – ${fmtDate(payment.period_end)}`
               : (payment.period_label ?? '—')}
           </p>
-          <div className="flex gap-2 mt-2">
+          <div className="flex flex-wrap gap-2 mt-2">
             {([
               ['pay', 'Payslip'],
+              ['leave', 'Leave balance'],
               ['timesheet', 'Timesheet'],
               ['schedule', 'Schedule'],
               ['attention', attentionCount > 0 ? `Needs attention (${attentionCount})` : 'Needs attention'],
@@ -2028,8 +2032,16 @@ export default function PayslipDetailPage() {
             })}
             {shRecords.length > 0 && (
               <div>
-                <p className="text-[11px] font-semibold text-text-primary mt-1">Pay record (can&apos;t be changed or removed)</p>
-                <div className="overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => setPayRecordOpen(open => !open)}
+                  aria-expanded={payRecordOpen}
+                  className="mt-1 w-full flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 text-left"
+                >
+                  <span className="text-[11px] font-semibold text-text-primary">Pay record ({shRecords.length}) <span className="font-normal text-text-secondary">– can&apos;t be changed or removed</span></span>
+                  <span className={`material-icons text-[18px] text-text-secondary transition-transform ${payRecordOpen ? 'rotate-180' : ''}`}>expand_more</span>
+                </button>
+                {payRecordOpen && <div className="overflow-x-auto mt-1">
                   <table className="w-full" style={{ minWidth: 640 }}>
                     <thead>
                       <tr className="border-b border-divider">
@@ -2039,16 +2051,24 @@ export default function PayslipDetailPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {shRecords.map(record => (
-                        <tr key={record.id} className="border-b border-divider last:border-0">
-                          <td className={`${dayCell} text-text-secondary`}>{new Date(record.created_at).toLocaleString('en-ZA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
-                          <td className={`${dayCell} text-text-primary`}>{record.actor}</td>
-                          <td className="px-1.5 py-[3px] text-[11px] leading-4 text-text-primary">{record.message}</td>
-                        </tr>
-                      ))}
+                      {shRecords.map((record, index) => {
+                        // A day worked out again later (attendance, rates or the person's rule changed) shows which line replaced it.
+                        const replaced = record.event === 'worked_out' && record.day != null
+                          && shRecords.slice(index + 1).some(later => later.day === record.day && later.event === 'worked_out')
+                        return (
+                          <tr key={record.id} className="border-b border-divider last:border-0">
+                            <td className={`${dayCell} text-text-secondary`}>{new Date(record.created_at).toLocaleString('en-ZA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+                            <td className={`${dayCell} text-text-primary`}>{record.actor}</td>
+                            <td className={`px-1.5 py-[3px] text-[11px] leading-4 ${replaced ? 'text-text-secondary' : 'text-text-primary'}`}>
+                              {record.message}
+                              {replaced && <span className="italic"> – worked out again below</span>}
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
-                </div>
+                </div>}
               </div>
             )}
           </div>
@@ -2525,13 +2545,19 @@ export default function PayslipDetailPage() {
         {emailMsg && <p className="text-success text-[12px] font-medium text-right">{emailMsg}</p>}
         <PayslipEmailNotice summary={emailNotice} onClose={() => setEmailNotice(null)} emailFieldId="payslip-employee-email" />
 
-        <LeaveBalancesTable key={leaveTick} companyId={payment.company_id} employeeId={payment.employee_id} onChanged={() => { void refreshLeaveBoxes() }} />
-
         {/* Audit Trail */}
         {auditEntries.length > 0 && (
-          <div className="card p-4 space-y-2">
-            <p className="section-label">AUDIT TRAIL</p>
-            <table className="w-full">
+          <div className="card px-4 py-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => setAuditOpen(open => !open)}
+              aria-expanded={auditOpen}
+              className="w-full flex items-center justify-between gap-2 text-left"
+            >
+              <span className="section-label">AUDIT TRAIL ({auditEntries.length})</span>
+              <span className={`material-icons text-[18px] text-text-secondary transition-transform ${auditOpen ? 'rotate-180' : ''}`}>expand_more</span>
+            </button>
+            {auditOpen && <table className="w-full">
               <tbody>
                 {auditEntries.map((e, i) => (
                   <tr key={i} className="border-b border-divider last:border-0">
@@ -2545,9 +2571,13 @@ export default function PayslipDetailPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table>}
           </div>
         )}
+        </div>
+
+        <div className={slipTab === 'leave' ? 'space-y-4' : 'hidden'}>
+          <LeaveBalancesTable key={leaveTick} companyId={payment.company_id} employeeId={payment.employee_id} onChanged={() => { void refreshLeaveBoxes() }} />
         </div>
 
         <div className={slipTab === 'schedule' ? 'space-y-4' : 'hidden print:block print:space-y-4'}>
