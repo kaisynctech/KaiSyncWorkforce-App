@@ -1991,7 +1991,7 @@ export default function PayslipDetailPage() {
                   </p>
                   <p className="text-[11px] text-text-primary mt-0.5">
                     The law ({row.rule}) requires at least {fmtR(row.legalExtra)} on top of normal pay for this day.
-                    {row.status === 'below' ? ' The payslip can\'t be approved until you use the legal amount or record a lawful reason.' : ''} The reason, your name and the time are kept on this payslip&apos;s pay record.
+                    {row.status === 'below' ? ' The payslip can\'t be approved until you use the legal amount or record a lawful reason.' : ''}{' '}The reason, your name and the time are kept on this payslip&apos;s pay record.
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <select

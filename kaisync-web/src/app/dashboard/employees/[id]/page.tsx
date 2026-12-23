@@ -804,6 +804,7 @@ function EmployeePayslips({ employee }: { employee: Employee }) {
     net_pay: number | null
     shared_with_employee: boolean | null
     payslip_lines: Record<string, number> | null
+    sunday_holiday?: unknown
     regular_pay: number | null
     overtime_pay: number | null
     bonus_amount: number | null
@@ -818,7 +819,7 @@ function EmployeePayslips({ employee }: { employee: Employee }) {
       const supabase = createClient()
       const { data } = await supabase
         .from('payment_approvals')
-        .select('id, period_start, period_end, status, net_pay, shared_with_employee, payslip_lines, regular_pay, overtime_pay, bonus_amount, manual_adjustment, manual_paye_override')
+        .select('id, period_start, period_end, status, net_pay, shared_with_employee, payslip_lines, sunday_holiday, regular_pay, overtime_pay, bonus_amount, manual_adjustment, manual_paye_override')
         .eq('company_id', employee.company_id)
         .eq('employee_id', employee.id)
         .order('period_start', { ascending: false })
@@ -863,7 +864,7 @@ function EmployeePayslips({ employee }: { employee: Employee }) {
       overtimeFactor: Number(employee.overtime_rate) > 0 ? Number(employee.overtime_rate) : 1.5,
       regular: amount('regular', row.regular_pay),
       overtime: amount('overtime', row.overtime_pay),
-      sundayHolidayHours: sundayHolidayHoursOf(lines),
+      sundayHolidayHours: sundayHolidayHoursOf(lines, row.sunday_holiday),
       bonus: amount('bonus', row.bonus_amount),
       incentive: amount('incentive', 0),
       refund: amount('refund', 0),

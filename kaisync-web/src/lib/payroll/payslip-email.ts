@@ -15,7 +15,7 @@ export type PayslipEmailResult =
 
 type PaymentRow = {
   id: string; company_id: string; employee_id: string; period_start: string | null; period_end: string | null
-  regular_pay: number | null; overtime_pay: number | null; payslip_lines: Record<string, unknown> | null
+  regular_pay: number | null; overtime_pay: number | null; payslip_lines: Record<string, unknown> | null; sunday_holiday: unknown
 }
 type PersonRow = {
   name?: string | null; surname?: string | null; email?: string | null; address?: string | null
@@ -30,7 +30,7 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 export async function emailPayslip(supabase: SupabaseClient, paymentId: string): Promise<PayslipEmailResult> {
   const { data: pay, error } = await supabase
     .from('payment_approvals')
-    .select('id, company_id, employee_id, period_start, period_end, regular_pay, overtime_pay, payslip_lines')
+    .select('id, company_id, employee_id, period_start, period_end, regular_pay, overtime_pay, payslip_lines, sunday_holiday')
     .eq('id', paymentId)
     .maybeSingle()
   if (error || !pay) return { status: 'failed', employeeId: null, employeeName: 'Payslip', message: error?.message ?? 'Payslip not found.' }
@@ -68,7 +68,7 @@ export async function emailPayslip(supabase: SupabaseClient, paymentId: string):
       overtimeFactor: Number(e.overtime_rate) > 0 ? Number(e.overtime_rate) : 1.5,
       regular: amount('regular', p.regular_pay),
       overtime: amount('overtime', p.overtime_pay),
-      sundayHolidayHours: sundayHolidayHoursOf(lines),
+      sundayHolidayHours: sundayHolidayHoursOf(lines, p.sunday_holiday),
       bonus: amount('bonus'),
       incentive: amount('incentive'),
       refund: amount('refund'),

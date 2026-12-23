@@ -245,8 +245,10 @@ export type PayslipTemplatePdfInput = {
 }
 
 /** Sunday / public holiday hours stored on a payslip (payslip_lines.sundayHoliday.hours). */
-export function sundayHolidayHoursOf(lines: unknown): number {
-  const sh = lines && typeof lines === 'object' ? (lines as { sundayHoliday?: { hours?: unknown } }).sundayHoliday : null
+export function sundayHolidayHoursOf(lines: unknown, record?: unknown): number {
+  // The payslip's sunday_holiday record (23 Dec 2026); older saves kept it in the lines.
+  const fromRecord = record && typeof record === 'object' ? (record as { hours?: unknown }) : null
+  const sh = fromRecord ?? (lines && typeof lines === 'object' ? (lines as { sundayHoliday?: { hours?: unknown } }).sundayHoliday : null)
   const hours = Number(sh?.hours ?? 0)
   return Number.isFinite(hours) && hours > 0 ? Math.round(hours * 100) / 100 : 0
 }

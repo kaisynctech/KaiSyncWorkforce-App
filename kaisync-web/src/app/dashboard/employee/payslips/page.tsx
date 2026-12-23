@@ -190,7 +190,7 @@ export default function PayslipsPage() {
         overtimeFactor: Number(personRow?.overtime_rate) > 0 ? Number(personRow?.overtime_rate) : 1.5,
         regular: amount('regular', payslip.regular_pay),
         overtime: amount('overtime', payslip.overtime_pay),
-        sundayHolidayHours: sundayHolidayHoursOf(lines),
+        sundayHolidayHours: sundayHolidayHoursOf(lines, (payslip as { sunday_holiday?: unknown }).sunday_holiday),
         bonus: amount('bonus', 0),
         incentive: amount('incentive', 0),
         refund: amount('refund', 0),
