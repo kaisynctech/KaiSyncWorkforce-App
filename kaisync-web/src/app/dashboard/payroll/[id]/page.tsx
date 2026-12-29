@@ -1,5 +1,6 @@
 'use client'
 
+import { ReopenPayslip } from '@/components/payroll/ReopenPayslip'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { employeeWriteMessage } from '@/lib/employees'
 import { useParams, useRouter } from 'next/navigation'
@@ -2677,6 +2678,11 @@ export default function PayslipDetailPage() {
             </button>
           )}
         </div>
+        {(payment.status === 'approved' || payment.status === 'paid') && (
+          <div className="flex justify-end">
+            <ReopenPayslip paymentId={payment.id} monthLabel={new Date(`${(payment.period_start ?? "").slice(0, 10)}T00:00:00`).toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' })} onDone={() => window.location.reload()} />
+          </div>
+        )}
         {emailMsg && <p className="text-success text-[12px] font-medium text-right">{emailMsg}</p>}
         <PayslipEmailNotice summary={emailNotice} onClose={() => setEmailNotice(null)} emailFieldId="payslip-employee-email" />
 
