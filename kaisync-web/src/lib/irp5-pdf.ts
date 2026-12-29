@@ -63,8 +63,10 @@ function drawCertificate(doc: jsPDF, c: CertificateForPdf) {
   }
 
   section('Certificate')
+  doc.setFont('helvetica', 'normal'); doc.text('Certificate number (3010)', L, y)
+  doc.setFont('helvetica', 'bold'); doc.text(ascii(c.certificate_number ?? 'Given when issued'), L + 46, y); y += 4.6
   pairs([
-    ['3010', 'Certificate number', c.certificate_number ?? 'Given when issued'], ['3015', 'Type of certificate', c.cert_type],
+    ['3015', 'Type of certificate', c.cert_type],
     ['3025', 'Year of assessment', c.tax_year], ['3170 / 3180', 'Period', `${ymd(c.period_from)} - ${ymd(c.period_to)}`],
     ['3200', 'Pay periods in the year', p.pay_periods], ['3210', 'Pay periods worked', p.periods_worked],
     ...(c.cert_type === 'IT3(a)' ? [['4150', 'Reason for no tax', (IT3A_REASONS.find(r => r[0] === c.reason_code)?.[1] ?? c.reason_code)] as [string, string, unknown]] : []),

@@ -44,8 +44,8 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
   const [acceptDate, setAcceptDate] = useState('')
   const yearEnd = new Date(Date.UTC(taxYear, 2, 0)).toISOString().slice(0, 10)
 
-  async function load() {
-    setBusy(true); setMsg(null)
+  async function load(keepMsg = false) {
+    setBusy(true); if (!keepMsg) setMsg(null)
     try {
       const supabase = createClient()
       const d = await loadYearData(supabase, companyId, taxYear)
@@ -93,7 +93,7 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
     setBusy(false)
     if (error) { setMsg({ ok: false, text: errText(error.message) }); return }
     setMsg({ ok: true, text: `${list.length} certificate${list.length === 1 ? '' : 's'} issued.` })
-    await load()
+    await load(true)
   }
 
   async function act() {
@@ -105,7 +105,7 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
     setBusy(false)
     if (error) { setMsg({ ok: false, text: errText(error.message) }); return }
     setMsg({ ok: true, text: acting.kind === 'cancel' ? 'Certificate cancelled. Its number will not be used again.' : 'Certificate released to the employee.' })
-    setActing(null); await load()
+    setActing(null); await load(true)
   }
 
   async function recordAccepted() {
@@ -114,7 +114,7 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
     setBusy(false)
     if (error) { setMsg({ ok: false, text: errText(error.message) }); return }
     setMsg({ ok: true, text: `EMP501 accepted on ${day(acceptDate)}. ${Number(n)} certificate${Number(n) === 1 ? '' : 's'} released to employees.` })
-    await load()
+    await load(true)
   }
 
   const th = 'text-left px-2 py-1.5 text-[11.5px] font-semibold text-text-primary bg-primary/10 whitespace-nowrap'

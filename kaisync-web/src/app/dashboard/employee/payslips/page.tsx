@@ -9,6 +9,7 @@ import { loadCompanyWorkspace, loadEmployeeWorkspace } from '@/lib/employee-work
 import { useEmployeeModuleGate } from '@/lib/employee-module-gate'
 import { downloadPayslipTemplatePdf, imageUrlToDataUrl, parsePayslipsRpcJson, sundayHolidayHoursOf, type PayslipPdfInput } from '@/lib/payslip-pdf'
 import { companyLetterhead } from '@/lib/letterhead'
+import { buildCertificatesPdf, type CertificateForPdf } from '@/lib/irp5-pdf'
 import { parseExtraLines } from '@/lib/payslip-extra-lines'
 import {
   ResponsiveDataView,
@@ -71,6 +72,7 @@ function fmtMoney(n: number | null | undefined): string {
 export default function PayslipsPage() {
   const allowed = useEmployeeModuleGate('payroll')
   const [payslips, setPayslips] = useState<PayslipPdfInput[]>([])
+  const [certificates, setCertificates] = useState<(CertificateForPdf & { id: string })[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [companyId, setCompanyId] = useState<string | null>(null)
@@ -118,6 +120,10 @@ export default function PayslipsPage() {
       p_employee_id: member.employeeId,
       p_session_token: tok,
     })
+    // IRP5 / IT3(a) certificates the company has released (after SARS accepted the EMP501, or early for a leaver).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const certs = await (supabase.rpc as any)('employee_get_tax_certificates', { p_company_id: member.companyId, p_employee_id: member.employeeId, p_session_token: tok })
+    setCertificates(certs.error || !Array.isArray(certs.data) ? [] : (certs.data as (CertificateForPdf & { id: string })[]).map(c => ({ ...c, status: 'issued' as const })))
     if (rpcErr) {
       setError(rpcErr.message)
       setPayslips([])
@@ -262,6 +268,23 @@ export default function PayslipsPage() {
       )}
 
       <div className="flex-1 overflow-auto">
+        {certificates.length > 0 && (
+          <div className="mx-4 mt-3 rounded-lg border border-divider bg-surface px-3 py-2.5">
+            <p className="text-[13px] font-semibold text-text-primary mb-1">Tax certificates (IRP5 / IT3(a))</p>
+            <table className="w-full border-collapse">
+              <tbody>
+                {certificates.map(c => (
+                  <tr key={c.id}>
+                    <td className="py-1.5 pr-2 text-[12.5px] border-b border-divider">{c.cert_type} · tax year {c.tax_year}<div className="text-[11px] text-text-secondary">{c.certificate_number}</div></td>
+                    <td className="py-1.5 text-right border-b border-divider">
+                      <button type="button" className="text-[12.5px] text-primary underline" onClick={() => buildCertificatesPdf([c]).save(`${c.cert_type} ${c.tax_year} ${c.certificate_number}.pdf`)}>Download PDF</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         {payslips.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-64 gap-2 text-text-secondary px-6 text-center">
             <span className="material-icons text-[48px] text-text-disabled">payments</span>
