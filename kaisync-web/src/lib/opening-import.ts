@@ -92,7 +92,7 @@ export function parseAmount(raw: unknown): number | null {
 /** The header row: the first of the first 15 rows with at least 3 filled cells and at least 1 cell that looks like a header. */
 export function findHeaderRow(rows: unknown[][]): number {
   for (let i = 0; i < Math.min(rows.length, 15); i++) {
-    const cells = rows[i].map(c => String(c ?? '').trim()).filter(Boolean)
+    const cells = (rows[i] ?? []).map(c => String(c ?? '').trim()).filter(Boolean)
     if (cells.length >= 3 && cells.some(c => guessRole(c) !== 'ignore' || /[a-z]{3}/i.test(c))) return i
   }
   return 0

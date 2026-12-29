@@ -86,3 +86,13 @@ describe('a monthly payroll register from another payroll', () => {
     expect(t[0].problems.some(p => p.includes('Two different interim certificate numbers'))).toBe(true)
   })
 })
+
+describe('row numbers match Excel (blank rows kept)', () => {
+  it('a blank row above the header and between people does not shift the numbers', () => {
+    const sheet: unknown[][] = [['Company'], [], ['Emp No', 'Name', 'Salary', 'PAYE'], ['W-001', 'Anna Magaya', '100', '10'], [], ['W-999', 'Nobody Here', '50', '0']]
+    const h = findHeaderRow(sheet)
+    expect(h).toBe(2)
+    const rows = readRows(sheet, h, (sheet[h] as string[]).map(guessRole) as ColumnRole[])
+    expect(rows.map(r => r.rowNumber)).toEqual([4, 6])
+  })
+})

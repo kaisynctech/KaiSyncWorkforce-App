@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { createClient } from '@/lib/supabase/client'
 import {
-  certificatesPayload, findHeaderRow, guessRole, IMPORT_CODES, matchRow, readRows, taxYearMonthList, totalsPerPerson,
+  certificatesPayload, findHeaderRow, guessRole, IMPORT_CODES, matchRow, parseAmount, readRows, taxYearMonthList, totalsPerPerson,
   type ColumnRole, type ImportRow, type KaisyncPerson, type MatchedBy,
 } from '@/lib/opening-import'
 
@@ -72,7 +72,7 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth }: { compa
     ])
     const err = [emp, imp, ppl, amt, e201].find(r => r.error)?.error
     if (err) setMsg({ ok: false, text: err.message })
-    setPeople((emp.data ?? []) as KaisyncPerson[])
+    setPeople(((emp.data ?? []) as KaisyncPerson[]).sort((a, b) => `${a.name} ${a.surname}`.localeCompare(`${b.name} ${b.surname}`)))
     setActive((imp.data ?? []) as unknown as ActiveImport[])
     setSaved({ people: (ppl.data ?? []) as unknown as SavedPerson[], amounts: ((amt.data ?? []) as unknown as SavedAmount[]).map(a => ({ ...a, amount: Number(a.amount) })) })
     const have = new Map(((e201.data ?? []) as unknown as Record<string, unknown>[]).map(r => [String(r.month).slice(0, 7), r]))
@@ -104,8 +104,9 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth }: { compa
       const isCsv = /\.csv$/i.test(f.name)
       const wb = isCsv ? XLSX.read(await f.text(), { type: 'string', raw: true }) : XLSX.read(await f.arrayBuffer(), { type: 'array' })
       const sheet = wb.Sheets[wb.SheetNames[0]]
-      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false, raw: true, defval: '' }) as unknown[][]
-      if (!rows.length) { setMsg({ ok: false, text: 'The file is empty.' }); return }
+      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: true, raw: true, defval: '' }) as unknown[][]
+      // Blank rows are kept so row numbers match what HR sees in Excel.
+      if (!rows.some(r => r.some(c => String(c ?? '').trim()))) { setMsg({ ok: false, text: 'The file is empty.' }); return }
       const h = findHeaderRow(rows)
       setFile({ name: f.name, source: isCsv ? 'csv' : 'excel', rows })
       setHeaderRow(h)
@@ -162,11 +163,19 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth }: { compa
   async function saveEmp201() {
     const rows = emp201.filter(r => [r.paye, r.sdl, r.uif, r.eti, r.paid_amount, r.paid_on, r.prn].some(v => v.trim()))
     if (!rows.length) { setMsg({ ok: false, text: 'Fill in at least one month.' }); return }
-    const num = (v: string) => { const n = v.replace(/[\sR]/g, '').replace(',', '.'); return n === '' ? '0' : n }
+    // Same amount reader as the file import: "45 994,44", "45,994.44", "R45994.44".
+    const bad: string[] = []
+    const num = (v: string, what: string, month: string) => {
+      const a = parseAmount(v)
+      if (a === null || a < 0) { bad.push(`${monthName(month)} ${what}: "${v}"`); return '0' }
+      return a.toFixed(2)
+    }
+    const months = rows.map(r => ({ month: `${r.month}-01`, paye: num(r.paye, 'PAYE', r.month), sdl: num(r.sdl, 'SDL', r.month), uif: num(r.uif, 'UIF', r.month), eti: num(r.eti, 'ETI', r.month), paid_amount: r.paid_amount.trim() ? num(r.paid_amount, 'Paid', r.month) : '', paid_on: r.paid_on, prn: r.prn.trim() }))
+    if (bad.length) { setMsg({ ok: false, text: `Not an amount: ${bad.join(', ')}` }); return }
     setBusy(true); setMsg(null)
     const { error } = await rpc('hr_import_opening_emp201', {
       p_company_id: companyId, p_tax_year: taxYear, p_source: 'template', p_file_name: 'Typed in KaiSync',
-      p_months: rows.map(r => ({ month: `${r.month}-01`, paye: num(r.paye), sdl: num(r.sdl), uif: num(r.uif), eti: num(r.eti), paid_amount: r.paid_amount.trim() ? num(r.paid_amount) : '', paid_on: r.paid_on, prn: r.prn.trim() })),
+      p_months: months,
       p_replace: !!empImport,
     })
     setBusy(false)
