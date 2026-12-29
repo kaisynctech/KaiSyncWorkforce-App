@@ -318,9 +318,7 @@ export default function PayrollPage() {
     if (fix > 0 && !window.confirm(`${fix} day${fix === 1 ? '' : 's'} in this pay period still need fixing (missed clock-ins or clock-outs). Approve anyway?`)) return
     setError(null)
     const supabase = createClient()
-    const result = await approvePaymentRun(supabase, cid, id, {
-      promptPassword: promptStepUpPassword,
-    })
+    const result = await approvePaymentRun(supabase, cid, id)
     if (!result.ok) setError(result.message)
     else setSuccess('Payslip approved')
     await loadPayroll(dateFrom, dateTo)
@@ -378,9 +376,7 @@ export default function PayrollPage() {
     const belowLaw: string[] = []
     let approvedCount = 0
     for (const p of pending) {
-      const result = await approvePaymentRun(supabase, cid, p.id, {
-        promptPassword: promptStepUpPassword,
-      })
+      const result = await approvePaymentRun(supabase, cid, p.id)
       if (!result.ok) {
         if (result.message.startsWith('Sunday / public holiday pay is below the legal minimum')) {
           belowLaw.push(p.employee ? `${p.employee.name} ${p.employee.surname}`.trim() : 'A payslip')

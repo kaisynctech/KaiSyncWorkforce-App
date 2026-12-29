@@ -1596,9 +1596,7 @@ export default function PayslipDetailPage() {
       return
     }
     if (payment.status === 'pending') {
-      const approved = await approvePaymentRun(supabase, payment.company_id, payment.id, {
-        promptPassword: () => promptStepUpPassword('Re-enter your password to release this payslip. This opens a 15-minute verification window.'),
-      })
+      const approved = await approvePaymentRun(supabase, payment.company_id, payment.id)
       if (!approved.ok) {
         setErrorMsg(approved.message)
         setReleasing(false)
