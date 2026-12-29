@@ -43,6 +43,18 @@ export function validTaxNumber(s: string): boolean {
   return sum % 10 === 0
 }
 
+/** SARS PAYE / SDL / UIF reference (BRS Appendix B 8.2): 10 characters, check digit with the first character read as 4. */
+export function validSarsReference(ref: string): boolean {
+  const s = String(ref ?? '').replace(/\s/g, '').toUpperCase()
+  if (!/^[0-9LU]\d{9}$/.test(s)) return false
+  return /^[01239]/.test(s) ? luhn(s) : luhn(`4${s.slice(1)}`)
+}
+function luhn(s: string): boolean {
+  let sum = 0
+  for (let i = 0; i < 10; i++) { let d = Number(s[9 - i]); if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9 } sum += d }
+  return sum % 10 === 0
+}
+
 /** Date of birth from an SA ID (YYMMDD…). */
 export function birthFromId(id: string, today: string): string | null {
   if (!validSaId(id)) return null
@@ -82,7 +94,8 @@ export function yearChecks(o: {
   const firstKaisync = live.map(s => s.period_start.slice(0, 7)).sort()[0] ?? null
 
   // Company details and references.
-  const refs = [blank(o.refs.paye) ? 'PAYE reference' : '', blank(o.refs.uif) ? 'UIF reference' : '', o.refs.sdlRegistered && blank(o.refs.sdl) ? 'SDL reference' : ''].filter(Boolean)
+  const refCheck = (label: string, v: string, needed: boolean) => blank(v) ? (needed ? label : '') : validSarsReference(v) ? '' : `${label} ${String(v).trim()} does not pass the SARS check`
+  const refs = [refCheck('PAYE reference', o.refs.paye, true), refCheck('UIF reference', o.refs.uif, true), refCheck('SDL reference', o.refs.sdl, o.refs.sdlRegistered)].filter(Boolean)
   if (refs.length || o.detailsIssues.length) company.push({ level: 'bad', title: 'Company details missing for the EMP501', detail: 'Add them in Payroll settings (references and SARS details).', items: [...refs, ...o.detailsIssues] })
 
   // Per payslip figures.

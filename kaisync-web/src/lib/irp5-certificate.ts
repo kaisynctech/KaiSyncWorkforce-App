@@ -9,7 +9,7 @@
  * - IRP5 when PAYE (4102) or 4115 > 0, else IT3(a) with reason 02 (below the threshold) or 08 (medical credit).
  */
 import { medicalTaxCreditMonthly, taxTableFor, type TaxYearTable } from '@/lib/payroll/sars-paye'
-import { birthFromId, bankTypeCode, validTaxNumber } from '@/lib/sars-checks'
+import { birthFromId, bankTypeCode, validSarsReference, validTaxNumber } from '@/lib/sars-checks'
 import { effectiveIdType, sarsPersonIssues, type SarsPersonFields } from '@/lib/sars-person'
 
 export const NON_TAXABLE_CODES = new Set(['3602', '3652', '3703', '3753', '3714', '3764', '3815', '3865', '3821', '3871', '3822', '3872', '3830', '3880', '3832', '3882', '3834', '3884', '3908'])
@@ -117,6 +117,7 @@ export function buildCertificate(o: {
   }
   if (codes['3703'] && (codes['3701'] || codes['3702'] || codes['3722'])) problems.push('3703 (non-taxable travel) may not be on the same certificate as 3701, 3702 or 3722')
   if (!/^\d{10}$/.test(o.payeReference)) problems.push('Company PAYE reference missing (Payroll settings)')
+  else if (!validSarsReference(o.payeReference)) problems.push(`Company PAYE reference ${o.payeReference} does not pass the SARS check (Payroll settings)`)
 
   // An old payroll's FINAL certificate number (period 02) must be kept; an interim one (08) need not.
   const interim = String(o.interimCertificate ?? '').toUpperCase()

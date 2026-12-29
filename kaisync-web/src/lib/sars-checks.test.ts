@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { slipFigures } from './irp5-figures'
 import { DEFAULT_SARS_CODES } from './sars-codes'
-import { bankTypeCode, birthFromId, validTaxNumber, yearChecks, type CheckPerson, type CheckSlip } from './sars-checks'
+import { bankTypeCode, birthFromId, validSarsReference, validTaxNumber, yearChecks, type CheckPerson, type CheckSlip } from './sars-checks'
 
 const codes = { ...DEFAULT_SARS_CODES, pension: '4003', deductions: { 'paye nov 2026': '4102', miebc: 'none' }, earnings: { 'christmas bonus': '3605' } }
 const slip = (o: Partial<CheckSlip>): CheckSlip => ({ id: Math.random().toString(), employee_id: 'p1', status: 'approved', period_start: '2026-12-01', period_end: '2026-12-31', gross_pay: 0, paye_amount: 0, uif_employee: 0, uif_employer: 0, sdl_amount: 0, eti_amount: 0, ...o })
@@ -48,6 +48,11 @@ describe('person checks helpers', () => {
     expect(validTaxNumber('0001339051')).toBe(false)
     expect(validTaxNumber('4001339050')).toBe(false)
     expect(validTaxNumber('0667056642')).toBe(true) // SARS BRS Appendix B example 2
+    expect(validSarsReference('7230767891')).toBe(true) // BRS Appendix B 8.2 example
+    expect(validSarsReference('U230767891')).toBe(true)
+    expect(validSarsReference('L230767891')).toBe(true)
+    expect(validSarsReference('7123456789')).toBe(false)
+    expect(validSarsReference('0001339050')).toBe(true)
   })
   it('date of birth from ID, bank account type', () => {
     expect(birthFromId('8001015009087', '2026-12-29')).toBe('1980-01-01')
