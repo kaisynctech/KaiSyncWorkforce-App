@@ -16,4 +16,12 @@ describe('EMP201 PDF', () => {
     expect(out).toContain('Person 69 Ndlovu')
     expect(out).toContain('Person 3 Ndlovu \\(pending\\)')
   })
+  it('shows the company name, not the invoice footer, at the bottom', () => {
+    const totals = emp201Totals([])
+    const lh = letterheadFromRow({ name: 'Ironvale', legal_name: 'Ironvale Construction (Pty) Ltd', document_footer: 'Payment due within 30 days. Use the invoice number as reference.' }, 'Ironvale')
+    expect(lh.footer).toContain('Payment due')
+    const out = buildEmp201Pdf({ letterhead: lh, monthLabel: 'November 2026', dueLabel: '7 Dec 2026', payeReference: '', totals, people: [] }).output()
+    expect(out).not.toContain('Payment due within 30 days')
+    expect(out).toContain('Ironvale Construction \\(Pty\\) Ltd')
+  })
 })

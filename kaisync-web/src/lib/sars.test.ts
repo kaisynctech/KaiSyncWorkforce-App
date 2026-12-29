@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emp201DueDate, emp201Totals, sarsReadiness, sarsTaxYear, taxYearMonths, type SarsSlip } from './sars'
+import { emp201DueDate, emp201Totals, filingStatus, sarsReadiness, sarsTaxYear, taxYearMonths, type SarsSlip } from './sars'
 
 const slip = (o: Partial<SarsSlip>): SarsSlip => ({ id: 'x', employee_id: 'e', status: 'approved', period_start: '2026-12-01', period_end: '2026-12-31',
   gross_pay: 0, paye_amount: 0, uif_employee: 0, uif_employer: 0, sdl_amount: 0, eti_amount: 0, ...o })
@@ -60,5 +60,26 @@ describe('before you file', () => {
     ] })
     expect(issues.find(i => i.key === 'tax')?.people).toEqual(['A'])
     expect(issues.find(i => i.key === 'id')?.title).toBe('1 person has no ID number · 1 has no address')
+  })
+})
+
+describe('EMP201 filing status', () => {
+  const base = { dueDate: '2026-12-07', today: '2026-12-29' }
+  it('filed and still matching', () => {
+    expect(filingStatus({ ...base, dueNow: 1515, filedTotal: 1515 })).toEqual({ kind: 'filed' })
+    expect(filingStatus({ ...base, dueNow: 1515.004, filedTotal: 1515 })).toEqual({ kind: 'filed' })
+  })
+  it('changed up or down after filing, to the cent', () => {
+    expect(filingStatus({ ...base, dueNow: 1615.5, filedTotal: 1515 })).toEqual({ kind: 'changed', diff: 100.5 })
+    expect(filingStatus({ ...base, dueNow: 0, filedTotal: 1515 })).toEqual({ kind: 'changed', diff: -1515 })
+    expect(filingStatus({ ...base, dueNow: 1515.01, filedTotal: 1515 })).toEqual({ kind: 'changed', diff: 0.01 })
+  })
+  it('filed with R0 stays filed even when overdue', () => {
+    expect(filingStatus({ ...base, dueNow: 0, filedTotal: 0 })).toEqual({ kind: 'filed' })
+  })
+  it('not filed: due, due today, or overdue', () => {
+    expect(filingStatus({ dueNow: 1515, filedTotal: null, dueDate: '2027-01-07', today: '2026-12-29' })).toEqual({ kind: 'due', dueDate: '2027-01-07' })
+    expect(filingStatus({ dueNow: 1515, filedTotal: null, dueDate: '2027-01-07', today: '2027-01-07' })).toEqual({ kind: 'due', dueDate: '2027-01-07' })
+    expect(filingStatus({ dueNow: 1515, filedTotal: null, dueDate: '2026-12-07', today: '2026-12-08' })).toEqual({ kind: 'overdue', dueDate: '2026-12-07' })
   })
 })

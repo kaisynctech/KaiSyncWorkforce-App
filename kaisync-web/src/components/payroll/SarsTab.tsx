@@ -15,8 +15,7 @@ import { companyLetterhead } from '@/lib/letterhead'
 import { buildEmp201Pdf } from '@/lib/sars-pdf'
 import {
   emp201DueDate, emp201Totals, sarsReadiness, sarsTaxYear, taxYearMonths,
-  type ReadinessIssue, type SarsSlip,
-} from '@/lib/sars'
+  type ReadinessIssue, type SarsSlip, filingStatus } from '@/lib/sars'
 
 type Person = { name: string; surname: string; employee_number: string | null; tax_number: string | null; id_number: string | null; address: string | null; worker_type: string | null }
 type Row = SarsSlip & { employee: Person | null }
@@ -132,15 +131,16 @@ export function SarsTab() {
 
   function statusOf(m: string): { text: string; tone: 'ok' | 'warn' | 'bad' | 'blue' } {
     const f = filingFor(m)
-    const t = emp201Totals(byMonth.get(m) ?? [])
-    if (f) {
-      const diff = Math.round((t.due - Number(f.total_due)) * 100) / 100
-      return Math.abs(diff) >= 0.01
-        ? { text: `Changed since filed: ${diff > 0 ? '+' : '\u2212'}${R(Math.abs(diff))}`, tone: 'bad' }
-        : { text: 'Filed and paid', tone: 'ok' }
-    }
-    const d = emp201DueDate((byMonth.get(m) ?? [])[0]?.period_end ?? monthEnd(m))
-    return todayIso() > d ? { text: `Not recorded \u00b7 was due ${dayLabel(d)}`, tone: 'warn' } : { text: `Not filed \u00b7 due ${dayLabel(d)}`, tone: 'warn' }
+    const st = filingStatus({
+      dueNow: emp201Totals(byMonth.get(m) ?? []).due,
+      filedTotal: f ? Number(f.total_due) : null,
+      dueDate: emp201DueDate((byMonth.get(m) ?? [])[0]?.period_end ?? monthEnd(m)),
+      today: todayIso(),
+    })
+    if (st.kind === 'changed') return { text: `Changed since filed: ${st.diff > 0 ? '+' : '\u2212'}${R(Math.abs(st.diff))}`, tone: 'bad' }
+    if (st.kind === 'filed') return { text: 'Filed and paid', tone: 'ok' }
+    if (st.kind === 'overdue') return { text: `Not recorded \u00b7 was due ${dayLabel(st.dueDate)}`, tone: 'warn' }
+    return { text: `Not filed \u00b7 due ${dayLabel(st.dueDate)}`, tone: 'warn' }
   }
 
   const people = [...slips].sort((a, b) => personName(a).localeCompare(personName(b)))

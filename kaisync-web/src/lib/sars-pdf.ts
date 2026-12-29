@@ -71,6 +71,7 @@ export function buildEmp201Pdf(o: {
     vals.forEach((v, i) => doc.text(plain(v), cols[i + 2].x, y, { align: 'right' }))
     y += 5
   }
-  finishDocument(doc, o.letterhead, { y: y + 4, bank: false })
+  // Internal / SARS paper: no customer footer (e.g. invoice payment terms); the company name shows instead.
+  finishDocument(doc, { ...o.letterhead, footer: null }, { y: y + 4, bank: false })
   return doc
 }

@@ -134,6 +134,14 @@ describe('pdf', () => {
     })
     expect(doc.getNumberOfPages()).toBeGreaterThan(1)
   })
+  it('leaves the invoice footer off internal reports', () => {
+    const out = buildInsightsPdf({
+      letterhead: letterheadFromRow({ name: 'Ironvale', document_footer: 'Payment due within 30 days. Use the invoice number as reference.' }),
+      title: 'Payroll summary', period: '1–30 Nov 2026', sections: [{ kind: 'note', text: 'x' }], fileName: 'x.pdf',
+    }).output()
+    expect(out).not.toContain('Payment due within 30 days')
+    expect(out).toContain('Ironvale')
+  })
 })
 
 import { buildSalarySchedulePdf, salaryScheduleTitle } from './salary-schedule-pdf'

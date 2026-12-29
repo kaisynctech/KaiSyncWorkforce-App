@@ -59,6 +59,24 @@ export function emp201DueDate(periodEnd: string): string {
   return d.toISOString().slice(0, 10)
 }
 
+/**
+ * Status of one EMP201 month. Filed: compares the amount recorded as filed with what the approved and
+ * paid payslips add up to now (a change of 1 cent or more shows as changed). Not filed: due or overdue.
+ */
+export type FilingStatus =
+  | { kind: 'filed' }
+  | { kind: 'changed'; diff: number }
+  | { kind: 'overdue'; dueDate: string }
+  | { kind: 'due'; dueDate: string }
+
+export function filingStatus(o: { dueNow: number; filedTotal: number | null; dueDate: string; today: string }): FilingStatus {
+  if (o.filedTotal !== null) {
+    const diff = Math.round((o.dueNow - o.filedTotal) * 100) / 100
+    return Math.abs(diff) >= 0.01 ? { kind: 'changed', diff } : { kind: 'filed' }
+  }
+  return o.today > o.dueDate ? { kind: 'overdue', dueDate: o.dueDate } : { kind: 'due', dueDate: o.dueDate }
+}
+
 /** SA tax year (March to February) that a date falls in, e.g. 2026-12-01 → { year: 2027, start: 2026-03-01, end: 2027-02-28 }. */
 export function sarsTaxYear(date: string): { year: number; start: string; end: string } {
   const y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7))
