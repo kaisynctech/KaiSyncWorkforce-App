@@ -11,9 +11,9 @@ import { SARS_COUNTRIES } from '@/lib/sars-countries'
 import { birthFromId, validTaxNumber } from '@/lib/sars-checks'
 import { ID_TYPES, RES_LIMITS, effectiveIdType, sarsPersonIssues, suggestAddress, type ResAddress, type SarsPersonFields } from '@/lib/sars-person'
 
-type Row = SarsPersonFields & { name: string; surname: string; tax_number: string | null; date_of_birth: string | null }
-type Form = ResAddress & { id_type: string; id_number: string; passport_country: string; tax_number: string; date_of_birth: string }
-const COLS = 'name, surname, id_number, id_type, passport_country, tax_number, date_of_birth, address, res_unit, res_complex, res_street_number, res_street, res_suburb, res_city, res_postal_code, res_country'
+type Row = SarsPersonFields & { name: string; surname: string; tax_number: string | null; date_of_birth: string | null; termination_date: string | null; employment_date: string | null }
+type Form = ResAddress & { id_type: string; id_number: string; passport_country: string; tax_number: string; date_of_birth: string; termination_date: string }
+const COLS = 'name, surname, termination_date, employment_date, id_number, id_type, passport_country, tax_number, date_of_birth, address, res_unit, res_complex, res_street_number, res_street, res_suburb, res_city, res_postal_code, res_country'
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
 const todayIso = () => new Date().toISOString().slice(0, 10)
 const ADDRESS_FIELDS: [keyof ResAddress, string][] = [['res_unit', 'Unit'], ['res_complex', 'Complex'], ['res_street_number', 'Street no.'], ['res_street', 'Street / farm'], ['res_suburb', 'Suburb'], ['res_city', 'City / town'], ['res_postal_code', 'Postal code']]
@@ -30,7 +30,7 @@ export function SarsDetailsPersonCard({ employeeId, onSaved, title = true }: { e
     const r = data as unknown as Row
     setRow(r)
     setForm({
-      id_type: str(r.id_type), id_number: str(r.id_number), passport_country: str(r.passport_country), tax_number: str(r.tax_number), date_of_birth: str(r.date_of_birth),
+      id_type: str(r.id_type), id_number: str(r.id_number), passport_country: str(r.passport_country), tax_number: str(r.tax_number), date_of_birth: str(r.date_of_birth), termination_date: str(r.termination_date),
       res_unit: str(r.res_unit), res_complex: str(r.res_complex), res_street_number: str(r.res_street_number), res_street: str(r.res_street),
       res_suburb: str(r.res_suburb), res_city: str(r.res_city), res_postal_code: str(r.res_postal_code), res_country: str(r.res_country) || 'ZA',
     })
@@ -55,11 +55,12 @@ export function SarsDetailsPersonCard({ employeeId, onSaved, title = true }: { e
 
   async function save() {
     if (!form) return
+    if (form.termination_date && row?.employment_date && form.termination_date < row.employment_date) { setMsg({ ok: false, text: 'The leaving date is before the start date.' }); return }
     setBusy(true); setMsg(null)
     const clean = (v: string) => v.trim() || null
     const { error } = await createClient().from('employees').update({
       id_type: clean(form.id_type), id_number: clean(form.id_number.replace(/\s+/g, '')), passport_country: form.id_type === 'passport' ? clean(form.passport_country) : null,
-      tax_number: clean(form.tax_number.replace(/\D/g, '')), date_of_birth: clean(form.date_of_birth),
+      tax_number: clean(form.tax_number.replace(/\D/g, '')), date_of_birth: clean(form.date_of_birth), termination_date: clean(form.termination_date),
       res_unit: clean(form.res_unit), res_complex: clean(form.res_complex), res_street_number: clean(form.res_street_number), res_street: clean(form.res_street),
       res_suburb: clean(form.res_suburb), res_city: clean(form.res_city), res_postal_code: clean(form.res_postal_code), res_country: clean(form.res_country) ?? 'ZA',
     } as never).eq('id', employeeId)
@@ -99,6 +100,9 @@ export function SarsDetailsPersonCard({ employeeId, onSaved, title = true }: { e
         <label><span className={lab}>Income tax number</span>
           <input aria-label="Income tax number" inputMode="numeric" className={inp} value={form.tax_number} maxLength={12} onChange={e => set('tax_number', e.target.value)} />
           {tax && !validTaxNumber(tax) && <span className="text-[11px] text-[#92400E]">Does not pass the SARS check: please check it.</span>}
+        </label>
+        <label><span className={lab}>Left on (last day, if they left)</span>
+          <input aria-label="Left on" type="date" className={inp} value={form.termination_date} min={row.employment_date ?? undefined} onChange={e => set('termination_date', e.target.value)} />
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2 mt-2">
