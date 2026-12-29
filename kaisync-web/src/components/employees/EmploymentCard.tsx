@@ -16,7 +16,7 @@ const day = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateSt
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const rpc = (fn: string, args: Record<string, unknown>) => (createClient().rpc as any)(fn, args) as Promise<{ error: { message: string } | null }>
-const KIND: Record<Event['kind'], string> = { ended: 'Employment ended', end_changed: 'End changed', reactivated: 'Reactivated (mistake undone)', rehired: 'Rehired' }
+const KIND: Record<Event['kind'], string> = { ended: 'End of employment recorded', end_changed: 'Last day or reason changed', reactivated: 'Reactivated (mistake undone)', rehired: 'Rehired' }
 
 export function EmploymentCard({ employeeId, onChanged }: { employeeId: string; onChanged?: () => void }) {
   const [p, setP] = useState<Person | null>(null)
