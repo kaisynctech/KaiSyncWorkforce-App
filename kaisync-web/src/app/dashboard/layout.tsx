@@ -11,7 +11,7 @@ import { BillingLockBanner } from '@/components/BillingLockBanner'
 import { MODULES_UPDATED_EVENT, type ModulesUpdatedDetail } from '@/lib/module-events'
 import { DashboardBootstrapProvider } from '@/components/DashboardBootstrapContext'
 import { getCodeSession, getEmpContext, saveEmpContext, clearCodeSession } from '@/lib/auth/code-session'
-import { AUTH_ROUTES, usesCompanyDashboard } from '@/lib/auth/employee-routing'
+import { AUTH_ROUTES, usesEmployeeShell } from '@/lib/auth/employee-routing'
 import { getMyMemberships, refreshCodeSession } from '@/lib/auth/session'
 import { isPlatformAdmin } from '@/lib/platform-admin'
 import { EMPLOYEE_SAFE_SELECT } from '@/lib/employee-columns'
@@ -25,6 +25,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [employee, setEmployee] = useState<Employee | null>(null)
   const [company, setCompany] = useState<Company | null>(null)
   const [platformOnly, setPlatformOnly] = useState(false)
+  // Signed in with company code + login code (no email login): always the employee screens (29 Dec 2026).
+  const [viaCode, setViaCode] = useState(false)
   const [loading, setLoading] = useState(true)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [isDesktop, setIsDesktop] = useState(false)
@@ -150,6 +152,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           setEmployee(emp as unknown as Employee)
           setCompany(companyRow ?? null)
           setPlatformOnly(false)
+          setViaCode(false)
           setLoading(false)
           return
         }
@@ -215,6 +218,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           created_at: '',
         })
         setPlatformOnly(false)
+        setViaCode(true)
         setLoading(false)
 
         void refreshCodeSession(supabase).then(refreshed => {
@@ -281,8 +285,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [loading, platformOnly, pathname, router])
 
-  // only field employees use employee shell; managers+ use company dashboard
-  const showEmployeeShell = employee != null && !usesCompanyDashboard(employee.access_level)
+  // Field employees, and anyone signed in with a login code, use the employee shell; managers+ with an
+  // email login use the company dashboard.
+  const showEmployeeShell = employee != null && usesEmployeeShell(employee.access_level, viaCode)
+
+  // A login-code sign-in that lands on the company home (old link, saved tab) goes to the employee home.
+  useEffect(() => {
+    if (loading || !viaCode) return
+    if (pathname === '/dashboard' || pathname === '/dashboard/overview') router.replace(AUTH_ROUTES.employeeDashboard)
+  }, [loading, viaCode, pathname, router])
 
   if (loading) {
     return (

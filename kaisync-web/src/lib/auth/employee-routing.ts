@@ -26,6 +26,20 @@ export function usesCompanyDashboard(accessLevel: string | null | undefined): bo
   return isCompanyDashboardAccess(accessLevel)
 }
 
+/**
+ * Which screens a signed-in person gets. The company dashboard needs an email login (it reads with the
+ * person's own account), so anyone signed in with a company code + login code gets the employee screens,
+ * whatever their access level: managers and admins with only a code could not clock in before (29 Dec 2026).
+ */
+export function usesEmployeeShell(accessLevel: string | null | undefined, signedInWithCode: boolean): boolean {
+  return signedInWithCode || !usesCompanyDashboard(accessLevel)
+}
+
+/** Where a company-code sign-in goes: always the employee home (see usesEmployeeShell). */
+export function routeAfterCodeSignIn(): string {
+  return AUTH_ROUTES.employeeDashboard
+}
+
 export function routeAfterCompanySelected(accessLevel: string | null | undefined): string {
   return usesCompanyDashboard(accessLevel)
     ? AUTH_ROUTES.hrDashboard

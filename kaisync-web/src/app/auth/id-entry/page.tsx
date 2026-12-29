@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import {
   AUTH_ROUTES,
-  routeAfterCompanySelected,
+  routeAfterCodeSignIn,
 } from '@/lib/auth/employee-routing'
 import { resolvePostAuthRoute } from '@/lib/auth/enter-membership'
 import { hasCodeSession } from '@/lib/auth/code-session'
@@ -53,7 +53,7 @@ export default function IdEntryPage() {
           const session = await refreshCodeSession(supabase)
           if (cancelled) return
           if (session) {
-            router.replace(routeAfterCompanySelected(session.employee.access_level))
+            router.replace(routeAfterCodeSignIn())
             return
           }
         }
@@ -110,7 +110,7 @@ export default function IdEntryPage() {
     try {
       const supabase = createClient()
       const session = await signInWithCode(supabase, companyCode, portalCode)
-      router.push(routeAfterCompanySelected(session.employee.access_level))
+      router.push(routeAfterCodeSignIn())
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Invalid company code or login code.')
     } finally {
