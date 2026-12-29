@@ -52,7 +52,7 @@ import { PayslipEmailNotice, type PayslipEmailSummary } from '@/components/payro
 import { companyLetterhead } from '@/lib/letterhead'
 import { StepUpDialog } from '@/components/step-up-dialog'
 import { isUnpaidLeave } from '@/lib/payroll/leave-days'
-import { overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
+import { exactOvertimeRate, overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
 import { isPayItemLine, mergePayItemLines, parsePayItems, payeBaseWith, uifBaseWith, type PayItems } from '@/lib/payroll/pay-items'
 import { autoUif, taxablePay } from '@/lib/payroll/slip-tax'
@@ -1379,7 +1379,13 @@ export default function PayslipDetailPage() {
     if (loading || daysLoading || !payment || payment.status !== 'pending') return
     // Wait for the public holidays, so Sunday / public holiday pay is never left out by mistake.
     if (!shReady) return
-    const rate = moneyValue(overtimeRateText)
+    // Same rate as payroll: the full hourly rate × factor unless the person has their own overtime rate (29 Dec 2026).
+    const rate = exactOvertimeRate({
+      shownRate: moneyValue(overtimeRateText),
+      hourlyRate: personPay.hourly_rate,
+      factor: personPay.overtime_rate > 0 ? personPay.overtime_rate : otMultiplier,
+      personHasOwnRate: overtimeRateSaved.current != null,
+    })
     const closedDays = days.filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen)
     const rawHours = closedDays.reduce((sum, day) => sum + day.overtimeHours, 0)
     const payable = closedDays.map(day => payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day))))
@@ -1501,7 +1507,7 @@ export default function PayslipDetailPage() {
     if (!changed && !offsetPersisted) return
     setLines(next)
     void saveLines(next, { unpaidAbsenceDates: dates, overtimeLateOffsetDates, waive: dates.length === 0 })
-  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling, shReady, shOverrides, shHolidays, shSettings, shPerson, hourlyRateText, payItems, overtimeOwn])
+  }, [loading, daysLoading, days, payment, lines, overtimeRateText, dateOfBirth, payeAllowances, taxYears, unpaidAbsenceDates, overtimeLateOffsetDates, waivePenalties, personPay, uifRate, uifCeiling, shReady, shOverrides, shHolidays, shSettings, shPerson, hourlyRateText, payItems, overtimeOwn, otMultiplier])
 
   async function downloadPdf() {
     if (!payment) return
@@ -1649,11 +1655,17 @@ export default function PayslipDetailPage() {
     row.lateMinutes,
     overtimeLateOffsetDates.includes(dayKey(row)),
   )
-  const overtimeLinePay = (hours: number) => Math.round(hours * overtimeHourlyRate * 100) / 100
+  const overtimeRateExact = exactOvertimeRate({
+    shownRate: overtimeHourlyRate,
+    hourlyRate: personPay.hourly_rate,
+    factor: overtimeFactor,
+    personHasOwnRate: overtimeRateSaved.current != null,
+  })
+  const overtimeLinePay = (hours: number) => Math.round(hours * overtimeRateExact * 100) / 100
   // Same sum as the payslip's Overtime line (total hours × rate, rounded once), not the rounded days added up.
   const overtimeTotalPay = overtimePayForHours(
     days.filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen).map(payableHours),
-    overtimeHourlyRate,
+    overtimeRateExact,
   )
   overtimeWorkedOutRef.current = overtimeTotalPay
 

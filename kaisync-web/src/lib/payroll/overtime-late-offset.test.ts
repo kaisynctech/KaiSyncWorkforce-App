@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
+import { exactOvertimeRate, overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 
 describe('overtime less late arrival', () => {
   it('subtracts one late hour from two overtime hours when the row is ticked', () => {
@@ -25,5 +25,20 @@ describe('overtimePayForHours', () => {
     expect(overtimePayForHours([], 100)).toBe(0)
     expect(overtimePayForHours([0, 0], 100)).toBe(0)
     expect(overtimePayForHours([2], 0)).toBe(0)
+  })
+})
+
+describe('exactOvertimeRate', () => {
+  it('uses the full hourly rate × factor when the shown rate is that figure rounded', () => {
+    const rate = exactOvertimeRate({ shownRate: 326.69, hourlyRate: 217.79, factor: 1.5, personHasOwnRate: false })
+    expect(rate).toBeCloseTo(326.685, 6)
+    expect(overtimePayForHours([2.68], rate)).toBe(875.52) // what payroll saved for Andile Cele, Dec 2026
+  })
+  it('keeps a rate HR typed or saved on the person', () => {
+    expect(exactOvertimeRate({ shownRate: 326.69, hourlyRate: 217.79, factor: 1.5, personHasOwnRate: true })).toBe(326.69)
+    expect(exactOvertimeRate({ shownRate: 350, hourlyRate: 217.79, factor: 1.5, personHasOwnRate: false })).toBe(350)
+  })
+  it('no hourly rate: the shown rate', () => {
+    expect(exactOvertimeRate({ shownRate: 120, hourlyRate: 0, factor: 1.5, personHasOwnRate: false })).toBe(120)
   })
 })

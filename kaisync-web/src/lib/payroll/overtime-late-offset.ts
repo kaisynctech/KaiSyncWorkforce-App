@@ -21,3 +21,14 @@ export function overtimePayForHours(payableHours: number[], ratePerHour: number)
   const rate = Number(ratePerHour) || 0
   return hours > 0 && rate > 0 ? Math.round(hours * rate * 100) / 100 : 0
 }
+
+/**
+ * The rate overtime is multiplied by. With no own overtime rate on the person, the rate shown (e.g. R326.69) is the
+ * hourly rate × factor rounded for display; payroll multiplies by the full figure (R217.79 × 1.5 = R326.685), so the
+ * page does too (2.68h → R875.52, not R875.53; 29 Dec 2026). A rate HR typed or saved on the person is used as is.
+ */
+export function exactOvertimeRate(o: { shownRate: number; hourlyRate: number; factor: number; personHasOwnRate: boolean }): number {
+  if (o.personHasOwnRate) return o.shownRate
+  const full = (Number(o.hourlyRate) || 0) * (Number(o.factor) || 0)
+  return full > 0 && Math.abs(Math.round(full * 100) / 100 - o.shownRate) < 0.005 ? full : o.shownRate
+}
