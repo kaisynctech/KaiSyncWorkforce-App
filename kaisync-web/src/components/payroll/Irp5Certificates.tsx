@@ -13,6 +13,9 @@ import { yearChecks } from '@/lib/sars-checks'
 import { slipFigures } from '@/lib/irp5-figures'
 import { buildCertificate, IT3A_REASONS, type CertDraft } from '@/lib/irp5-certificate'
 import { buildCertificatesPdf, type CertificateForPdf } from '@/lib/irp5-pdf'
+import { buildEmp501, type Emp501Cert } from '@/lib/emp501'
+import { buildEmp501Pdf, downloadEmp501Excel } from '@/lib/emp501-files'
+import { companyLetterhead } from '@/lib/letterhead'
 
 type Issued = CertificateForPdf & { id: string; employee_id: string | null; status: 'issued' | 'cancelled'; issued_at: string; released_at: string | null; cancel_reason: string | null }
 type Row = { draft: CertDraft; name: string; leftOn: string | null }
@@ -82,6 +85,23 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
   const pdfOf = (r: Row): CertificateForPdf => ({ certificate_number: null, cert_type: r.draft.cert_type, reason_code: reasonOf(r), tax_year: taxYear, period_from: r.draft.period_from, period_to: r.draft.period_to, codes: r.draft.codes, person: r.draft.person, employer: data!.employer, status: 'draft' })
   const save = (certs: CertificateForPdf[], name: string) => buildCertificatesPdf(certs).save(name)
 
+  function emp501() {
+    if (!data) return null
+    const certs: Emp501Cert[] = rows.map(r => {
+      const c = active.get(r.draft.employee_id)
+      const codes = (c?.codes ?? r.draft.codes) as Record<string, number>
+      return { name: r.name, number: c?.certificate_number ?? null, type: c?.cert_type ?? r.draft.cert_type, taxable: codes['3699'] ?? 0, nonTaxable: codes['3696'] ?? 0, paye: codes['4102'] ?? 0, uif: codes['4141'] ?? 0, sdl: codes['4142'] ?? 0, eti: codes['4118'] ?? 0 }
+    })
+    const first = data.slips.filter(x => x.status !== 'rejected').map(x => x.period_start.slice(0, 7)).sort()[0] ?? null
+    return buildEmp501({ taxYear, today: todayIso(), firstKaisyncMonth: first, filings: data.filings, opening: data.opening.emp201, certificates: certs })
+  }
+
+  async function emp501Pdf() {
+    const e = emp501(); if (!e || !data) return
+    const lh = await companyLetterhead(createClient(), companyId, data.employer.trading_name)
+    buildEmp501Pdf(e, { letterhead: lh, payeReference: data.employer.paye_reference, sdlReference: data.employer.sdl_reference, uifReference: data.employer.uif_reference }).save(`EMP501 summary ${taxYear}.pdf`)
+  }
+
   async function issue() {
     const list = ready.filter(r => picked.has(r.draft.employee_id))
     if (!list.length) return
@@ -131,6 +151,8 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
         <button type="button" disabled={busy} onClick={() => void load()} className={`${btn} bg-primary text-white`}>{busy ? 'Working…' : data ? 'Refresh' : 'Prepare certificates'}</button>
         {data && rows.length > 0 && <button type="button" onClick={() => save(rows.map(pdfOf), `IRP5 drafts ${taxYear}.pdf`)} className={`${btn} border border-border`}>All drafts (PDF)</button>}
         {issuedRows.length > 0 && <button type="button" onClick={() => save(issuedRows, `IRP5 certificates ${taxYear}.pdf`)} className={`${btn} border border-border`}>All issued (PDF)</button>}
+        {data && <button type="button" onClick={() => void emp501Pdf()} className={`${btn} border border-border`}>EMP501 summary (PDF)</button>}
+        {data && <button type="button" onClick={() => { const e = emp501(); if (e) void downloadEmp501Excel(e, `EMP501 summary ${taxYear}.xlsx`) }} className={`${btn} border border-border`}>EMP501 summary (Excel)</button>}
       </div>
       {msg && <p className={`text-[12.5px] mb-2 ${msg.ok ? 'text-[#166534]' : 'text-[#991B1B]'}`}>{msg.text}</p>}
 

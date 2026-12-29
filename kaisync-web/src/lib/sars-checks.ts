@@ -19,8 +19,8 @@ export type CheckPerson = SarsPersonFields & {
 export type CheckSlip = Irp5Slip & SarsSlip
 export type OpeningPerson = { employee_id: string; period_from: string; period_to: string; interim_certificate: string | null }
 export type OpeningAmount = { employee_id: string; code: string; amount: number }
-export type OpeningEmp201 = { month: string; paye: number; sdl: number; uif: number; eti: number; paid_amount: number | null }
-export type CheckFiling = { period_start: string; paye: number; sdl: number; uif: number; eti: number; total_due: number; amount_paid: number }
+export type OpeningEmp201 = { month: string; paye: number; sdl: number; uif: number; eti: number; paid_amount: number | null; paid_on?: string | null; prn?: string | null }
+export type CheckFiling = { period_start: string; paye: number; sdl: number; uif: number; eti: number; total_due: number; amount_paid: number; paid_on?: string | null; prn?: string | null }
 
 export type Money = { paye: number; uif: number; sdl: number; eti: number }
 export type MonthRow = { month: string; source: 'kaisync' | 'before' | 'none'; payslips: number; declared: Money | null; certificates: Money | null; paid: number | null; status: string; level: Level | 'ok' }
