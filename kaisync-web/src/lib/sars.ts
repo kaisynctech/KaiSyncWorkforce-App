@@ -1,8 +1,10 @@
 /**
  * Payroll › SARS (23 Dec 2026): EMP201 totals for a month, when it is due, and what to fix before filing.
  * Amounts come from each payslip's SARS columns (PAYE and UIF are the deduction lines on the payslip;
- * employer UIF matches the employee's; SDL and ETI are worked out per payslip).
+ * employer UIF matches the employee's; SDL and ETI are worked out per payslip). Lines typed on a payslip that HR
+ * confirmed as SARS code 4102 (e.g. PAYE missed last month, deducted now) are PAYE too (29 Dec 2026).
  */
+import { lineKey, suggestCode } from '@/lib/sars-codes'
 
 export type SarsSlip = {
   id: string
@@ -16,6 +18,33 @@ export type SarsSlip = {
   uif_employer: number | string | null
   sdl_amount: number | string | null
   eti_amount: number | string | null
+  payslip_lines?: unknown
+}
+
+/** The company's confirmed SARS codes for typed deduction lines (key = lineKey(label)). */
+export type TypedCodes = { deductions: Record<string, string> }
+
+export type TypedPayeLine = { label: string; amount: number; confirmed: boolean }
+
+/** Typed deduction lines on a payslip that are, or look like, PAYE (SARS code 4102). */
+export function typedPayeLines(slip: Pick<SarsSlip, 'payslip_lines'>, codes: TypedCodes | null | undefined): TypedPayeLine[] {
+  const lines = slip.payslip_lines && typeof slip.payslip_lines === 'object' ? (slip.payslip_lines as Record<string, unknown>).extraDeductions : null
+  if (!Array.isArray(lines)) return []
+  const out: TypedPayeLine[] = []
+  for (const l of lines as { label?: unknown; amount?: unknown }[]) {
+    const label = String(l?.label ?? '').trim()
+    const amount = Number(l?.amount ?? 0)
+    if (!label || !Number.isFinite(amount) || amount <= 0) continue
+    const saved = codes?.deductions?.[lineKey(label)]
+    if (saved === '4102') out.push({ label, amount, confirmed: true })
+    else if (!saved && suggestCode('deduction', label) === '4102') out.push({ label, amount, confirmed: false })
+  }
+  return out
+}
+
+/** PAYE on one payslip: its PAYE line plus typed lines confirmed as 4102. */
+export function slipPaye(slip: SarsSlip, codes: TypedCodes | null | undefined): number {
+  return r2(n(slip.paye_amount) + typedPayeLines(slip, codes).filter(l => l.confirmed).reduce((t, l) => t + l.amount, 0))
 }
 
 export type Emp201Totals = {
@@ -35,10 +64,10 @@ const n = (v: unknown) => { const x = Number(v ?? 0); return Number.isFinite(x) 
 const r2 = (v: number) => Math.round(v * 100) / 100
 
 /** Approved and paid payslips count; pending ones are counted separately; rejected ones are left out. */
-export function emp201Totals(slips: SarsSlip[]): Emp201Totals {
+export function emp201Totals(slips: SarsSlip[], codes?: TypedCodes | null): Emp201Totals {
   const done = slips.filter(s => s.status === 'approved' || s.status === 'paid')
   const sum = (k: keyof SarsSlip) => r2(done.reduce((t, s) => t + n(s[k]), 0))
-  const paye = sum('paye_amount'), sdl = sum('sdl_amount'), uifEmployee = sum('uif_employee'), uifEmployer = sum('uif_employer'), eti = sum('eti_amount')
+  const paye = r2(done.reduce((t, s) => t + slipPaye(s, codes), 0)), sdl = sum('sdl_amount'), uifEmployee = sum('uif_employee'), uifEmployer = sum('uif_employer'), eti = sum('eti_amount')
   const uif = r2(uifEmployee + uifEmployer)
   return {
     paye, sdl, uifEmployee, uifEmployer, uif, eti,

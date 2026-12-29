@@ -19,7 +19,7 @@ type Custom = { side: 'earning' | 'deduction'; key: string; label: string; count
 
 const AUTO_DEDUCTION = (id: unknown) => typeof id === 'string' && (id.startsWith('emp-') || id.startsWith('meibc-'))
 
-export function SarsCodesCard({ companyId, taxYear }: { companyId: string; taxYear: number }) {
+export function SarsCodesCard({ companyId, taxYear, onSaved }: { companyId: string; taxYear: number; onSaved?: () => void }) {
   const [settings, setSettings] = useState<PayrollSettings | null>(null)
   const [codes, setCodes] = useState<SarsCodeSettings | null>(null)
   const [custom, setCustom] = useState<Custom[]>([])
@@ -96,7 +96,7 @@ export function SarsCodesCard({ companyId, taxYear }: { companyId: string; taxYe
     const res = await savePayrollSettings(supabase, companyId, { ...latest.settings, sars_codes: next })
     setBusy(false)
     if (!res.ok) { setMsg({ ok: false, text: /denied/i.test(res.message) ? 'Only the company owner can change payroll settings.' : res.message }); return }
-    setCodes(next); setDirty(false); setMsg({ ok: true, text: 'SARS codes saved.' })
+    setCodes(next); setDirty(false); setMsg({ ok: true, text: 'SARS codes saved.' }); onSaved?.()
   }
 
   const th = 'text-left px-2 py-1.5 text-[11.5px] font-semibold text-text-primary bg-primary/10 whitespace-nowrap'

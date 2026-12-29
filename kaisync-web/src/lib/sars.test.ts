@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emp201DueDate, emp201Totals, filingStatus, sarsReadiness, sarsTaxYear, taxYearMonths, type SarsSlip } from './sars'
+import { emp201DueDate, emp201Totals, filingStatus, sarsReadiness, sarsTaxYear, slipPaye, taxYearMonths, typedPayeLines, type SarsSlip } from './sars'
 
 const slip = (o: Partial<SarsSlip>): SarsSlip => ({ id: 'x', employee_id: 'e', status: 'approved', period_start: '2026-12-01', period_end: '2026-12-31',
   gross_pay: 0, paye_amount: 0, uif_employee: 0, uif_employer: 0, sdl_amount: 0, eti_amount: 0, ...o })
@@ -81,5 +81,28 @@ describe('EMP201 filing status', () => {
     expect(filingStatus({ dueNow: 1515, filedTotal: null, dueDate: '2027-01-07', today: '2026-12-29' })).toEqual({ kind: 'due', dueDate: '2027-01-07' })
     expect(filingStatus({ dueNow: 1515, filedTotal: null, dueDate: '2027-01-07', today: '2027-01-07' })).toEqual({ kind: 'due', dueDate: '2027-01-07' })
     expect(filingStatus({ dueNow: 1515, filedTotal: null, dueDate: '2026-12-07', today: '2026-12-08' })).toEqual({ kind: 'overdue', dueDate: '2026-12-07' })
+  })
+})
+
+describe('typed PAYE lines (29 Dec 2026)', () => {
+  const s = (paye: number, extra: { label: string; amount: number }[], status = 'approved') => slip({ paye_amount: paye, status, payslip_lines: { extraDeductions: extra } })
+  const dec = s(183.75, [{ label: 'PAYE - Nov 2026', amount: 183.75 }, { label: 'MIEBC', amount: 1149.76 }])
+  it('a PAYE-looking line is not counted until its code is confirmed', () => {
+    expect(typedPayeLines(dec, null)).toEqual([{ label: 'PAYE - Nov 2026', amount: 183.75, confirmed: false }])
+    expect(emp201Totals([dec], null).paye).toBe(183.75)
+    expect(emp201Totals([dec], { deductions: {} }).paye).toBe(183.75)
+  })
+  it('a line confirmed as 4102 is PAYE on the EMP201', () => {
+    const codes = { deductions: { 'paye nov 2026': '4102', miebc: 'none' } }
+    expect(slipPaye(dec, codes)).toBe(367.5)
+    expect(emp201Totals([dec, s(1263.75, [{ label: 'MIEBC', amount: 1149.76 }])], codes).paye).toBe(1631.25)
+    expect(emp201Totals([s(10, [{ label: 'PAYE - Nov 2026', amount: 5 }], 'rejected')], codes).paye).toBe(0)
+  })
+  it('a line HR coded as something else is never PAYE', () => {
+    expect(typedPayeLines(dec, { deductions: { 'paye nov 2026': 'none' } })).toEqual([])
+  })
+  it('payslips without typed lines are unchanged', () => {
+    expect(emp201Totals([slip({ paye_amount: 100 })]).paye).toBe(100)
+    expect(typedPayeLines(slip({ payslip_lines: null }), null)).toEqual([])
   })
 })

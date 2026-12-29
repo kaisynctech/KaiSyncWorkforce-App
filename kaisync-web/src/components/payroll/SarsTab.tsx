@@ -17,7 +17,7 @@ import { companyLetterhead } from '@/lib/letterhead'
 import { buildEmp201Pdf } from '@/lib/sars-pdf'
 import {
   emp201DueDate, emp201Totals, sarsReadiness, sarsTaxYear, taxYearMonths,
-  type ReadinessIssue, type SarsSlip, filingStatus } from '@/lib/sars'
+  type ReadinessIssue, type SarsSlip, type TypedCodes, filingStatus, slipPaye, typedPayeLines } from '@/lib/sars'
 
 type Person = { name: string; surname: string; employee_number: string | null; tax_number: string | null; id_number: string | null; address: string | null; worker_type: string | null }
 type Row = SarsSlip & { employee: Person | null }
@@ -59,6 +59,7 @@ export function SarsTab() {
   const [filings, setFilings] = useState<Filing[]>([])
   const [filingsReady, setFilingsReady] = useState(true)
   const [prefs, setPrefs] = useState({ sdl: false, paye: '', uif: '', sdlRef: '' })
+  const [codes, setCodes] = useState<TypedCodes | null>(null)
   const [month, setMonth] = useState<string>('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -79,7 +80,7 @@ export function SarsTab() {
     const all: Row[] = []
     for (let from = 0; ; from += 1000) {
       const { data, error: e } = await supabase.from('payment_approvals')
-        .select('id, employee_id, status, period_start, period_end, gross_pay, paye_amount, uif_employee, uif_employer, sdl_amount, eti_amount, employee:employees(name, surname, employee_number, tax_number, id_number, address, worker_type)')
+        .select('id, employee_id, status, period_start, period_end, gross_pay, paye_amount, uif_employee, uif_employer, sdl_amount, eti_amount, payslip_lines, employee:employees(name, surname, employee_number, tax_number, id_number, address, worker_type)')
         .eq('company_id', cid).gte('period_start', ty.start).lte('period_start', ty.end)
         .order('period_start').order('id').range(from, from + 999)
       if (e) { setError(e.message); setLoading(false); return }
@@ -94,6 +95,7 @@ export function SarsTab() {
     if (settings.ok) {
       const s = settings.settings as unknown as Record<string, unknown>
       setPrefs({ sdl: Boolean(s.sdl_registered), paye: String(s.paye_reference ?? ''), uif: String(s.uif_reference ?? ''), sdlRef: String(s.sdl_reference ?? '') })
+      setCodes(settings.settings.sars_codes)
     }
     setCompanyName(((company.data as { name?: string } | null)?.name) ?? '')
     if (filingRes.error) { setFilings([]); setFilingsReady(false) } else { setFilings((filingRes.data ?? []) as unknown as Filing[]); setFilingsReady(true) }
@@ -115,7 +117,7 @@ export function SarsTab() {
   const filingFor = (m: string) => filings.find(f => f.period_start.slice(0, 7) === m.slice(0, 7)) ?? null
 
   const slips = byMonth.get(month) ?? []
-  const totals = emp201Totals(slips)
+  const totals = emp201Totals(slips, codes)
   const filing = month ? filingFor(month) : null
   const periodEnd = slips[0]?.period_end ?? (month ? monthEnd(month) : '')
   const due = periodEnd ? emp201DueDate(periodEnd) : ''
@@ -124,17 +126,25 @@ export function SarsTab() {
     const avg = monthsWithSlips.length ? monthsWithSlips.reduce((t, m) => t + (byMonth.get(m) ?? []).reduce((s, r) => s + n(r.gross_pay), 0), 0) / monthsWithSlips.length : 0
     const seen = new Map<string, Row>()
     for (const r of live) seen.set(r.employee_id, r)
-    return sarsReadiness({
+    // Typed lines that look like PAYE but whose code is not confirmed are not in the EMP201 yet (no guessing).
+    const unconfirmed = live.flatMap(r => typedPayeLines(r, codes).filter(l => !l.confirmed).map(l => ({ r, l })))
+    const typed: ReadinessIssue[] = unconfirmed.length ? [{
+      key: 'typed-paye', level: 'bad',
+      title: `${unconfirmed.length} typed payslip line${unconfirmed.length === 1 ? ' looks' : 's look'} like PAYE but ${unconfirmed.length === 1 ? 'is' : 'are'} not in the EMP201`,
+      detail: 'If the line is PAYE taken from the employee (e.g. missed last month), confirm its code as 4102 PAYE under "SARS codes on payslips" below. Then it is added to the EMP201 PAYE.',
+      people: unconfirmed.map(({ r, l }) => `${personName(r)} · ${monthLabel(r.period_start)} · "${l.label}" ${R(l.amount)}`),
+    }] : []
+    return [...typed, ...sarsReadiness({
       sdlRegistered: prefs.sdl, payeReference: prefs.paye, uifReference: prefs.uif, sdlReference: prefs.sdlRef,
       averageMonthlyGross: avg,
       people: [...seen.values()].map(r => ({ id: r.employee_id, name: personName(r), tax_number: r.employee?.tax_number, id_number: r.employee?.id_number, address: r.employee?.address, worker_type: r.employee?.worker_type })),
-    })
-  }, [live, byMonth, monthsWithSlips, prefs])
+    })]
+  }, [live, byMonth, monthsWithSlips, prefs, codes])
 
   function statusOf(m: string): { text: string; tone: 'ok' | 'warn' | 'bad' | 'blue' } {
     const f = filingFor(m)
     const st = filingStatus({
-      dueNow: emp201Totals(byMonth.get(m) ?? []).due,
+      dueNow: emp201Totals(byMonth.get(m) ?? [], codes).due,
       filedTotal: f ? Number(f.total_due) : null,
       dueDate: emp201DueDate((byMonth.get(m) ?? [])[0]?.period_end ?? monthEnd(m)),
       today: todayIso(),
@@ -153,7 +163,7 @@ export function SarsTab() {
     const lh = await companyLetterhead(supabase, companyId, companyName)
     const doc = buildEmp201Pdf({
       letterhead: lh, monthLabel: monthLabel(month), dueLabel: dayLabel(due), payeReference: prefs.paye, totals,
-      people: people.map(r => ({ name: personName(r), taxNumber: r.employee?.tax_number ?? '', status: r.status, gross: n(r.gross_pay), paye: n(r.paye_amount), uifEmployee: n(r.uif_employee), uifEmployer: n(r.uif_employer), sdl: n(r.sdl_amount), eti: n(r.eti_amount) })),
+      people: people.map(r => ({ name: personName(r), taxNumber: r.employee?.tax_number ?? '', status: r.status, gross: n(r.gross_pay), paye: slipPaye(r, codes), uifEmployee: n(r.uif_employee), uifEmployer: n(r.uif_employer), sdl: n(r.sdl_amount), eti: n(r.eti_amount) })),
       filing: filing ? { prn: filing.prn, paidOn: dayLabel(filing.paid_on), amount: Number(filing.amount_paid) } : null,
     })
     doc.save(`EMP201 ${month.slice(0, 7)} ${companyName}.pdf`.trim())
@@ -171,7 +181,7 @@ export function SarsTab() {
     ]
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), 'EMP201')
     const per = [['Person', 'Employee number', 'Tax number', 'Status', 'Gross pay', 'PAYE', 'UIF employee', 'UIF company', 'SDL', 'ETI'],
-      ...people.map(r => [personName(r), r.employee?.employee_number ?? '', r.employee?.tax_number ?? '', r.status, n(r.gross_pay), n(r.paye_amount), n(r.uif_employee), n(r.uif_employer), n(r.sdl_amount), n(r.eti_amount)])]
+      ...people.map(r => [personName(r), r.employee?.employee_number ?? '', r.employee?.tax_number ?? '', r.status, n(r.gross_pay), slipPaye(r, codes), n(r.uif_employee), n(r.uif_employer), n(r.sdl_amount), n(r.eti_amount)])]
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(per), 'Per person')
     XLSX.writeFile(wb, `EMP201 ${month.slice(0, 7)} ${companyName}.xlsx`.trim())
   }
@@ -331,7 +341,7 @@ export function SarsTab() {
                     <tr key={r.id}>
                       <td className={td}>{personName(r)}{r.status === 'pending' && <span className={`ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${tone.warn}`}>pending</span>}</td>
                       <td className={td}>{r.employee?.tax_number?.trim() ? r.employee.tax_number : <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${tone.bad}`}>missing</span>}</td>
-                      <td className={`${td} text-right`}>{N(n(r.gross_pay))}</td><td className={`${td} text-right`}>{N(n(r.paye_amount))}</td>
+                      <td className={`${td} text-right`}>{N(n(r.gross_pay))}</td><td className={`${td} text-right`}>{N(slipPaye(r, codes))}</td>
                       <td className={`${td} text-right`}>{N(n(r.uif_employee))}</td><td className={`${td} text-right`}>{N(n(r.uif_employer))}</td>
                       <td className={`${td} text-right`}>{N(n(r.sdl_amount))}</td><td className={`${td} text-right`}>{N(n(r.eti_amount))}</td>
                     </tr>
@@ -358,7 +368,7 @@ export function SarsTab() {
                     return (
                       <tr key={m} className="cursor-pointer" onClick={() => setMonth(m)}>
                         <td className={`${td} ${m === month ? 'font-semibold' : ''}`}>{monthLabel(m)}</td>
-                        <td className={`${td} text-right`}>{R(emp201Totals(byMonth.get(m) ?? []).due)}</td>
+                        <td className={`${td} text-right`}>{R(emp201Totals(byMonth.get(m) ?? [], codes).due)}</td>
                         <td className={td}><span className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${tone[s.tone]}`}>{s.text}</span></td>
                         <td className={td}>{f?.prn ?? '—'}</td><td className={td}>{f ? dayLabel(f.paid_on) : '—'}</td>
                       </tr>
@@ -380,7 +390,7 @@ export function SarsTab() {
         </>
       )}
 
-      {companyId && <SarsCodesCard companyId={companyId} taxYear={taxYear} />}
+      {companyId && <SarsCodesCard companyId={companyId} taxYear={taxYear} onSaved={() => void load()} />}
       {companyId && !loading && <BeforeKaisync companyId={companyId} taxYear={taxYear} firstKaisyncMonth={firstMonth ?? null} payeReference={prefs.paye} />}
 
       <section className="card px-3 py-2.5">
