@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { contractWarnings, type ContractPerson, type ContractWarning } from '@/lib/contract-details'
+import { PERSON_COLS, automaticChecks, onboardingProgress, type OnboardingPerson } from '@/lib/onboarding'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { getInitials } from '@/lib/utils'
 import { listBranches, listEmployeeDirectory, listEmployeesScoped, setEmployeeBranchGeofence } from '@/lib/employees'
@@ -321,6 +322,34 @@ function EmployeesPageInner() {
   const contractFlags = (scopedIds ? contractRows.filter(r => scopedIds.has(r.id)) : contractRows)
     .flatMap(r => contractWarnings(r, todayLocal).map(w => ({ ...w, id: r.id, who: `${r.name} ${r.surname}`.trim() })))
   const flagGroup = (kind: ContractWarning['kind']) => contractFlags.filter(f => f.kind === kind)
+  // Onboarding not complete: people who started in the last 90 days (HR / owner only).
+  const [onboardingOpen, setOnboardingOpen] = useState<{ id: string; who: string; done: number; total: number }[]>([])
+  useEffect(() => {
+    if (!companyId) return
+    void (async () => {
+      const supabase = createClient()
+      const { data: role } = await supabase.rpc('get_my_role', { p_company_id: companyId })
+      if (role !== 'owner' && role !== 'hr') return
+      const since = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10)
+      const { data: people } = await supabase.from('employees').select(`id, name, surname, ${PERSON_COLS}`).eq('company_id', companyId).eq('is_active', true).gte('employment_date', since)
+      const list = (people ?? []) as unknown as (OnboardingPerson & { id: string; name: string; surname: string })[]
+      if (!list.length) { setOnboardingOpen([]); return }
+      const ids = list.map(p => p.id)
+      const [docs, items, ticks] = await Promise.all([
+        supabase.from('employee_documents').select('employee_id, document_type').in('employee_id', ids),
+        supabase.from('company_onboarding_items' as never).select('id').eq('company_id', companyId).eq('is_active', true),
+        supabase.from('employee_onboarding_ticks' as never).select('employee_id, item_id').in('employee_id', ids),
+      ])
+      const itemIds = ((items.data ?? []) as unknown as { id: string }[]).map(i => i.id)
+      const tickRows = (ticks.data ?? []) as unknown as { employee_id: string; item_id: string }[]
+      const docRows = (docs.data ?? []) as { employee_id: string; document_type: string }[]
+      setOnboardingOpen(list.map(p => {
+        const prog = onboardingProgress(automaticChecks(p, docRows.filter(d => d.employee_id === p.id).map(d => d.document_type)), itemIds, new Set(tickRows.filter(x => x.employee_id === p.id).map(x => x.item_id)))
+        return { id: p.id, who: `${p.name} ${p.surname}`.trim(), ...prog }
+      }).filter(x => x.done < x.total))
+    })()
+  }, [companyId])
+  const onboardingShown = scopedIds ? onboardingOpen.filter(o => scopedIds.has(o.id)) : onboardingOpen
   const leavingById = new Map(leavingShown.map(l => [l.id, l.termination_date]))
   const leaveDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -840,6 +869,12 @@ function EmployeesPageInner() {
       {/* ════════════════════════════════════════════════════════════════════ */}
       {tab === 'employees' && (
         <>
+          {onboardingShown.length > 0 && (
+            <p className="mb-2 border-l-2 border-l-primary pl-3 text-[12.5px] text-[#92400E]">Onboarding not complete, started in the last 90 days ({onboardingShown.length}):{' '}
+              {onboardingShown.slice(0, 10).map((o, i) => <span key={o.id}>{i > 0 && ', '}<Link className="underline" href={`/dashboard/employees/${o.id}`}>{o.who}</Link> ({o.done}/{o.total})</span>)}
+              {onboardingShown.length > 10 ? ` and ${onboardingShown.length - 10} more` : ''}
+            </p>
+          )}
           {contractFlags.some(f => f.kind !== 'notice') && (
             <div className="mb-3 border-l-2 border-l-primary pl-3 text-[12.5px] space-y-0.5">
               {([['ended', 'Contract ended, still active', 'text-[#991B1B]'], ['ending', 'Contract ends within 30 days', 'text-[#92400E]'], ['probation', 'Probation ends within 14 days', 'text-[#92400E]'], ['no_end', 'Fixed-term contract with no end date', 'text-[#92400E]'], ['s198b', 'Fixed term over 3 months, earning below the BCEA threshold, no reason given (LRA s198B)', 'text-[#92400E]']] as const).map(([kind, label, cls]) => {

@@ -23,6 +23,7 @@ import { SarsDetailsPersonCard } from '@/components/employees/SarsDetailsPersonC
 import { SalaryHistoryCard } from '@/components/employees/SalaryHistoryCard'
 import { EmploymentCard } from '@/components/employees/EmploymentCard'
 import { JobChangesCard } from '@/components/employees/JobChangesCard'
+import { OnboardingCard } from '@/components/employees/OnboardingCard'
 
 type PairSession = {
   punchIn: string
@@ -595,6 +596,7 @@ export default function EmployeeDetailPage() {
               </div>
             </div>
 
+            <OnboardingCard employeeId={employee.id} />
             <EmploymentCard employeeId={employee.id} onChanged={() => void loadEmployee()} />
             <SalaryHistoryCard employeeId={employee.id} refreshKey={Number(employee.monthly_salary ?? 0) + Number(employee.hourly_rate ?? 0) + Number(employee.daily_rate ?? 0)} />
             <JobChangesCard employeeId={employee.id} refreshKey={`${employee.branch_id ?? ''}|${employee.department ?? ''}|${employee.position ?? ''}|${employee.manager_id ?? ''}`} />
