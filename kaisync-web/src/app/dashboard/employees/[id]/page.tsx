@@ -19,6 +19,7 @@ import { assessPayrollReadiness } from '@/lib/payroll-readiness'
 import { downloadPayslipTemplatePdf, imageUrlToDataUrl, sundayHolidayHoursOf } from '@/lib/payslip-pdf'
 import { companyLetterhead } from '@/lib/letterhead'
 import type { Employee, LeaveRequest, TimePunch } from '@/types/database'
+import { SarsDetailsPersonCard } from '@/components/employees/SarsDetailsPersonCard'
 
 type PairSession = {
   punchIn: string
@@ -579,6 +580,15 @@ export default function EmployeeDetailPage() {
                 <InfoCell label="Reports to" value={managerName ?? '—'} />
                 <InfoCell label="Phone" value={employee.phone ?? '—'} />
                 <InfoCell label="Started" value={employee.employment_date ? formatDate(employee.employment_date) : '—'} />
+              </div>
+            </div>
+
+            <div className="bg-surface border border-divider rounded-lg overflow-hidden mt-3">
+              <div className="px-4 py-3 border-b border-divider">
+                <p className="text-[14px] font-semibold text-text-primary">SARS details (IRP5)</p>
+              </div>
+              <div className="p-4">
+                <SarsDetailsPersonCard employeeId={employee.id} title={false} onSaved={() => void loadEmployee()} />
               </div>
             </div>
           </>

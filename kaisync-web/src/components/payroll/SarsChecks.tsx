@@ -5,7 +5,8 @@
  * (Before KaiSync + KaiSync payslips), the EMP501 reconciliation and a list of what SARS would reject.
  * Read-only: nothing is changed here. Runs when HR asks, so the SARS tab stays quick.
  */
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
+import { SarsDetailsPersonCard } from '@/components/employees/SarsDetailsPersonCard'
 import { createClient } from '@/lib/supabase/client'
 import { loadPayrollSettings } from '@/lib/payroll-settings'
 import { codeLabel, parseSarsDetails, sarsDetailsIssues } from '@/lib/sars-codes'
@@ -41,7 +42,7 @@ export function SarsChecks({ companyId, taxYear }: { companyId: string; taxYear:
         if ((data ?? []).length < 1000) break
       }
       const [emp, ppl, amt, e201, fil, settings, company] = await Promise.all([
-        supabase.from('employees').select('id, name, surname, employee_number, id_number, tax_number, date_of_birth, address, bank_account, bank_branch_code, account_type, worker_type, employment_date, termination_date').eq('company_id', companyId),
+        supabase.from('employees').select('id, name, surname, employee_number, id_number, tax_number, date_of_birth, address, bank_account, bank_branch_code, account_type, worker_type, employment_date, termination_date, id_type, passport_country, res_unit, res_complex, res_street_number, res_street, res_suburb, res_city, res_postal_code, res_country').eq('company_id', companyId),
         supabase.from('payroll_opening_people' as never).select('employee_id, period_from, period_to, interim_certificate, import:payroll_opening_imports!inner(removed_at)').eq('company_id', companyId).eq('tax_year', taxYear).is('import.removed_at', null),
         supabase.from('payroll_opening_amounts' as never).select('employee_id, code, amount, import:payroll_opening_imports!inner(removed_at)').eq('company_id', companyId).eq('tax_year', taxYear).is('import.removed_at', null),
         supabase.from('payroll_opening_emp201' as never).select('month, paye, sdl, uif, eti, paid_amount, import:payroll_opening_imports!inner(removed_at)').eq('company_id', companyId).eq('tax_year', taxYear).is('import.removed_at', null),
@@ -159,7 +160,8 @@ export function SarsChecks({ companyId, taxYear }: { companyId: string; taxYear:
               <thead><tr><th className={th}>Person</th><th className={th}>Period</th><th className={`${th} text-right`}>Income</th><th className={`${th} text-right`}>PAYE</th><th className={`${th} text-right`}>UIF</th><th className={th}>To fix</th></tr></thead>
               <tbody>
                 {people.slice(0, 500).map(p => (
-                  <tr key={p.id}>
+                  <Fragment key={p.id}>
+                  <tr>
                     <td className={td}>
                       <button type="button" className="text-left text-primary underline" onClick={() => setOpen(o => ({ ...o, [`p:${p.id}`]: !o[`p:${p.id}`] }))}>{p.name}</button>
                       {open[`p:${p.id}`] && (
@@ -172,8 +174,19 @@ export function SarsChecks({ companyId, taxYear }: { companyId: string; taxYear:
                     <td className={`${td} text-right`}>{R(incomeTotal(p.codes))}</td>
                     <td className={`${td} text-right`}>{R(p.codes['4102'] ?? 0)}</td>
                     <td className={`${td} text-right`}>{R(p.codes['4141'] ?? 0)}</td>
-                    <td className={td}>{p.problems.length ? p.problems.map(x => <div key={x.text} className={tone[x.level]}>{x.text}</div>) : <span className={tone.ok}>Ready</span>}</td>
+                    <td className={td}>
+                      {p.problems.length ? p.problems.map(x => <div key={x.text} className={tone[x.level]}>{x.text}</div>) : <span className={tone.ok}>Ready</span>}
+                      {p.problems.some(x => x.fixable) && (
+                        <button type="button" className="text-[12px] text-primary underline mt-0.5" onClick={() => setOpen(o => ({ ...o, [`fix:${p.id}`]: !o[`fix:${p.id}`] }))}>{open[`fix:${p.id}`] ? 'Close' : 'Fix SARS details'}</button>
+                      )}
+                    </td>
                   </tr>
+                  {open[`fix:${p.id}`] && (
+                    <tr><td colSpan={6} className="px-2 py-2 border-b border-divider border-l-2 border-l-primary">
+                      <SarsDetailsPersonCard employeeId={p.id} onSaved={() => void run()} />
+                    </td></tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

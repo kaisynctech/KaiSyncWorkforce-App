@@ -6,11 +6,12 @@ import { addCodes, incomeTotal, slipFigures, type Irp5Slip } from '@/lib/irp5-fi
 import { validSaId } from '@/lib/pdf-import'
 import { emp201DueDate, emp201Totals, type SarsSlip, type TypedCodes } from '@/lib/sars'
 import { DEFAULT_SARS_CODES, type SarsCodeSettings } from '@/lib/sars-codes'
+import { effectiveIdType, sarsPersonIssues, type SarsPersonFields } from '@/lib/sars-person'
 
 export type Level = 'bad' | 'warn'
 export type Issue = { level: Level; title: string; detail?: string; items?: string[] }
 
-export type CheckPerson = {
+export type CheckPerson = SarsPersonFields & {
   id: string; name: string; surname: string; employee_number?: string | null; id_number?: string | null; tax_number?: string | null
   date_of_birth?: string | null; address?: string | null; bank_account?: string | null; bank_branch_code?: string | null; account_type?: string | null
   worker_type?: string | null; employment_date?: string | null; termination_date?: string | null
@@ -23,7 +24,7 @@ export type CheckFiling = { period_start: string; paye: number; sdl: number; uif
 
 export type Money = { paye: number; uif: number; sdl: number; eti: number }
 export type MonthRow = { month: string; source: 'kaisync' | 'before' | 'none'; payslips: number; declared: Money | null; certificates: Money | null; paid: number | null; status: string; level: Level | 'ok' }
-export type PersonResult = { id: string; name: string; from: string; to: string; codes: Record<string, number>; problems: { level: Level; text: string }[] }
+export type PersonResult = { id: string; name: string; from: string; to: string; codes: Record<string, number>; problems: { level: Level; text: string; fixable?: boolean }[] }
 export type ReconRow = { code: string; label: string; certificates: number; declared: number; diff: number }
 
 export type CheckResult = { company: Issue[]; months: MonthRow[]; recon: ReconRow[]; reconComplete: boolean; people: PersonResult[]; bad: number; warn: number }
@@ -165,15 +166,12 @@ export function yearChecks(o: {
     if (incomeTotal(c) <= 0) problems.push({ level: 'bad', text: 'PAYE but no income on the certificate' })
     if (p) {
       const tax = String(p.tax_number ?? '').replace(/\D/g, '')
-      if (!tax) problems.push({ level: paye > 0 ? 'bad' : 'warn', text: paye > 0 ? 'No income tax number (required: PAYE was deducted)' : 'No income tax number' })
-      else if (!validTaxNumber(tax)) problems.push({ level: 'warn', text: `Income tax number ${tax} does not pass the SARS check` })
+      if (!tax) problems.push({ level: paye > 0 ? 'bad' : 'warn', text: paye > 0 ? 'No income tax number (required: PAYE was deducted)' : 'No income tax number', fixable: true })
+      else if (!validTaxNumber(tax)) problems.push({ level: 'warn', text: `Income tax number ${tax} does not pass the SARS check`, fixable: true })
       const idn = String(p.id_number ?? '').replace(/\s+/g, '')
-      if (!idn) problems.push({ level: 'bad', text: 'No ID or passport number' })
-      else if (/^\d{13}$/.test(idn) && !validSaId(idn)) problems.push({ level: 'bad', text: `ID number ${idn} is not a valid SA ID number` })
-      else if (!/^\d{13}$/.test(idn)) problems.push({ level: 'warn', text: `"${idn}" is not an SA ID number: if it is a passport, the country is needed` })
-      if (!p.date_of_birth && !birthFromId(idn, o.today)) problems.push({ level: 'bad', text: 'No date of birth' })
+      problems.push(...sarsPersonIssues(p))
+      if (!p.date_of_birth && !(effectiveIdType(p) === 'sa_id' && birthFromId(idn, o.today))) problems.push({ level: 'bad', text: 'No date of birth', fixable: true })
       if (blank(p.employee_number)) problems.push({ level: 'warn', text: 'No employee number' })
-      if (blank(p.address)) problems.push({ level: 'bad', text: 'No home address' })
       if (!blank(p.bank_account)) {
         if (!bankTypeCode(p.account_type)) problems.push({ level: 'warn', text: 'Bank account type missing (cheque, savings or transmission)' })
         if (!/^\d{1,16}$/.test(String(p.bank_account).replace(/[\s-]/g, ''))) problems.push({ level: 'warn', text: 'Bank account number must be digits only' })
@@ -185,7 +183,6 @@ export function yearChecks(o: {
     results.push({ id, name, from, to, codes: c, problems })
   }
   results.sort((a, b) => (b.problems.some(x => x.level === 'bad') ? 1 : 0) - (a.problems.some(x => x.level === 'bad') ? 1 : 0) || a.name.localeCompare(b.name))
-  if (results.some(r => !blank(personOf.get(r.id)?.address))) company.push({ level: 'warn', title: 'Home addresses are one line of text', detail: 'SARS needs street, suburb or city and a 4-digit postal code separately. Coming next: a table to split them.' })
 
   const recon: ReconRow[] = ([['4102', 'PAYE', 'paye'], ['4141', 'UIF', 'uif'], ['4142', 'SDL', 'sdl'], ['4118', 'ETI', 'eti']] as const).map(([code, label, k]) => ({ code, label, certificates: r2(certificates[k]), declared: r2(declared[k]), diff: r2(certificates[k] - declared[k]) }))
   if (reconComplete && recon.some(r => Math.abs(r.diff) >= 0.01)) company.push({ level: 'bad', title: 'IRP5 totals do not match the EMP201s', detail: 'SARS rejects an EMP501 where the certificates and the monthly declarations differ. See "Year totals" below.', items: recon.filter(r => Math.abs(r.diff) >= 0.01).map(r => `${r.label}: certificates R${r.certificates.toFixed(2)}, EMP201s R${r.declared.toFixed(2)}, difference R${r.diff.toFixed(2)}`) })
