@@ -18,19 +18,25 @@ export function buildEmp501Pdf(e: Emp501, o: { letterhead: Letterhead; payeRefer
   doc.text(ascii(`SDL ref ${o.sdlReference || '-'}  -  UIF ref ${o.uifReference || '-'}  -  Made with KaiSync Workforce. Type these figures into the EMP501 on e@syFile or eFiling.`), left, y); y += 7
 
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text('1. Monthly declarations (EMP201) and payments', left, y); y += 6
-  const cols = [left, left + 26, left + 56, left + 76, left + 96, left + 114, left + 134, left + 154, right]
-  const head = ['Month', 'From', 'PAYE', 'SDL', 'UIF', 'ETI', 'Liability', 'Paid', 'PRN']
+  // x positions: text columns are left-aligned at x, money columns right-aligned at x.
+  const X = { month: left, from: left + 18, paye: left + 62, sdl: left + 78, uif: left + 96, eti: left + 110, due: left + 130, paid: left + 150, prn: left + 153 }
+  const rowOut = (v: string[]) => {
+    doc.text(ascii(v[0]), X.month, y); doc.text(ascii(v[1]), X.from, y)
+    ;[X.paye, X.sdl, X.uif, X.eti, X.due, X.paid].forEach((x, i) => doc.text(ascii(v[i + 2]), x, y, { align: 'right' }))
+    doc.text(ascii(v[8]).slice(0, 18), X.prn, y)
+    y += 4.6
+  }
   doc.setFontSize(7.5); doc.setFont('helvetica', 'bold')
-  head.forEach((h, i) => doc.text(h, i < 2 || i === 8 ? cols[i] : cols[i + 1] - 1, y, { align: i < 2 ? 'left' : i === 8 ? 'right' : 'right' })); y += 5
+  rowOut(['Month', 'From', 'PAYE', 'SDL', 'UIF', 'ETI', 'Liability', 'Paid', 'PRN'])
   doc.setFont('helvetica', 'normal')
+  const SRC: Record<string, string> = { KaiSync: 'KaiSync', 'Before KaiSync': 'Before KaiSync', 'Not declared': 'Not declared' }
   for (const m of e.months) {
     page()
-    const vals = [monthName(m.month), m.source, money(m.paye), money(m.sdl), money(m.uif), money(m.eti), money(m.due), m.paid === null ? '-' : money(m.paid), m.prn || '-']
-    vals.forEach((v, i) => doc.text(ascii(v), i < 2 || i === 8 ? cols[i] : cols[i + 1] - 1, y, { align: i < 2 ? 'left' : 'right' })); y += 4.6
+    rowOut([monthName(m.month), SRC[m.source], money(m.paye), money(m.sdl), money(m.uif), money(m.eti), money(m.due), m.paid === null ? '-' : money(m.paid), m.prn || '-'])
   }
   line(); doc.setFont('helvetica', 'bold')
-  ;['Total', '', money(e.declared.paye), money(e.declared.sdl), money(e.declared.uif), money(e.declared.eti), money(e.declared.due), money(e.declared.paid), ''].forEach((v, i) => doc.text(v, i < 2 || i === 8 ? cols[i] : cols[i + 1] - 1, y, { align: i < 2 ? 'left' : 'right' }))
-  y += 9
+  rowOut(['Total', '', money(e.declared.paye), money(e.declared.sdl), money(e.declared.uif), money(e.declared.eti), money(e.declared.due), money(e.declared.paid), ''])
+  y += 5
 
   page(); doc.setFontSize(11); doc.text('2. Certificates (IRP5 / IT3(a))', left, y); y += 6
   doc.setFontSize(8.5); doc.setFont('helvetica', 'normal')
