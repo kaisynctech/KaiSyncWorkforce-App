@@ -112,6 +112,12 @@ export type ImportRow = {
   month: string | null
   amounts: Record<string, number>
   problems: string[]
+  /** Shown, but do not stop the import. */
+  notes?: string[]
+  /** Exact certificate period (SARS e@syFile codes 3170 / 3180). */
+  periodFrom?: string
+  periodTo?: string
+  periodMonths?: string[]
 }
 
 const digits = (s: unknown) => String(s ?? '').replace(/\D/g, '')
@@ -195,6 +201,9 @@ export type PersonTotal = {
   certificate: string
   amounts: Record<string, number>
   problems: string[]
+  notes: string[]
+  dateFrom?: string
+  dateTo?: string
 }
 
 /** Adds up the matched rows per person (one row per month is common). Certificates must not disagree. */
@@ -203,16 +212,20 @@ export function totalsPerPerson(rows: ImportRow[], picks: Map<number, { person: 
   for (const r of rows) {
     const m = picks.get(r.rowNumber)
     if (!m) continue
-    const t = by.get(m.person.id) ?? { employeeId: m.person.id, name: `${m.person.name} ${m.person.surname}`.trim(), matchedBy: m.by, sourceNames: [], rows: [], months: [], certificate: '', amounts: {}, problems: [] }
+    const t: PersonTotal = by.get(m.person.id) ?? { employeeId: m.person.id, name: `${m.person.name} ${m.person.surname}`.trim(), matchedBy: m.by, sourceNames: [], rows: [], months: [], certificate: '', amounts: {}, problems: [], notes: [] }
     if (r.sourceName && !t.sourceNames.includes(r.sourceName)) t.sourceNames.push(r.sourceName)
     t.rows.push(r.rowNumber)
     if (r.month && !t.months.includes(r.month)) t.months.push(r.month)
+    for (const pm of r.periodMonths ?? []) if (!t.months.includes(pm)) t.months.push(pm)
+    if (r.periodFrom && (!t.dateFrom || r.periodFrom < t.dateFrom)) t.dateFrom = r.periodFrom
+    if (r.periodTo && (!t.dateTo || r.periodTo > t.dateTo)) t.dateTo = r.periodTo
     if (r.certificate) {
       if (t.certificate && t.certificate !== r.certificate) t.problems.push('Two different interim certificate numbers')
       else t.certificate = r.certificate
     }
     for (const [c, a] of Object.entries(r.amounts)) t.amounts[c] = Math.round(((t.amounts[c] ?? 0) + a) * 100) / 100
     t.problems.push(...r.problems.map(p => `Row ${r.rowNumber}: ${p}`))
+    t.notes.push(...(r.notes ?? []))
     by.set(m.person.id, t)
   }
   return [...by.values()].map(t => ({ ...t, months: t.months.sort() })).sort((a, b) => a.name.localeCompare(b.name))
@@ -234,9 +247,37 @@ export function certificatesPayload(totals: PersonTotal[], range: { from: string
     const from = t.months.length ? t.months[0] : range.from
     const to = t.months.length ? t.months[t.months.length - 1] : range.to
     return {
-      employee_id: t.employeeId, period_from: `${from}-01`, period_to: monthEndDate(to),
+      employee_id: t.employeeId, period_from: t.dateFrom ?? `${from}-01`, period_to: t.dateTo ?? monthEndDate(to),
       interim_certificate: t.certificate || null, source_name: t.sourceNames.join(' / ').slice(0, 200), matched_by: t.matchedBy,
       codes: Object.fromEntries(Object.entries(t.amounts).filter(([, a]) => a > 0).map(([c, a]) => [c, a.toFixed(2)])),
     }
   })
+}
+
+export type OpeningPayload = ReturnType<typeof certificatesPayload>[number]
+
+/**
+ * Adds a new file to the saved import, e.g. the SARS interim file for Mar – Aug plus an Excel report for Sep – Oct.
+ * Amounts per code are added up and the period runs from the earliest to the latest month. A person whose months
+ * are in both is refused (the same months would be counted twice).
+ */
+export function mergeWithSaved(saved: OpeningPayload[], added: OpeningPayload[]): { people: OpeningPayload[]; overlaps: string[]; certificateClash: string[] } {
+  const by = new Map(saved.map(p => [p.employee_id, { ...p, codes: { ...p.codes } }]))
+  const overlaps: string[] = [], certificateClash: string[] = []
+  for (const a of added) {
+    const s = by.get(a.employee_id)
+    if (!s) { by.set(a.employee_id, { ...a, codes: { ...a.codes } }); continue }
+    if (a.period_from.slice(0, 7) <= s.period_to.slice(0, 7) && s.period_from.slice(0, 7) <= a.period_to.slice(0, 7)) { overlaps.push(a.employee_id); continue }
+    if (a.interim_certificate && s.interim_certificate && a.interim_certificate !== s.interim_certificate) { certificateClash.push(a.employee_id); continue }
+    const codes: Record<string, string> = { ...s.codes }
+    for (const [c, v] of Object.entries(a.codes)) codes[c] = (Math.round((Number(codes[c] ?? 0) + Number(v)) * 100) / 100).toFixed(2)
+    by.set(a.employee_id, {
+      ...s, codes,
+      period_from: a.period_from < s.period_from ? a.period_from : s.period_from,
+      period_to: a.period_to > s.period_to ? a.period_to : s.period_to,
+      interim_certificate: s.interim_certificate || a.interim_certificate,
+      source_name: [s.source_name, a.source_name].filter(Boolean).filter((x, i, l) => l.indexOf(x) === i).join(' / ').slice(0, 200),
+    })
+  }
+  return { people: [...by.values()], overlaps, certificateClash }
 }

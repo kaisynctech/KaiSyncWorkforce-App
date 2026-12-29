@@ -381,7 +381,7 @@ export function SarsTab() {
       )}
 
       {companyId && <SarsCodesCard companyId={companyId} taxYear={taxYear} />}
-      {companyId && !loading && <BeforeKaisync companyId={companyId} taxYear={taxYear} firstKaisyncMonth={firstMonth ?? null} />}
+      {companyId && !loading && <BeforeKaisync companyId={companyId} taxYear={taxYear} firstKaisyncMonth={firstMonth ?? null} payeReference={prefs.paye} />}
 
       <section className="card px-3 py-2.5">
         <p className="section-label mb-1">IRP5 / IT3(a) and EMP501</p>
