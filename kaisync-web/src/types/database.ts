@@ -1203,6 +1203,10 @@ export interface PayrollSettings {
   sunday_other_rate: number
   holiday_worked_rate: number
   sunday_holiday_above_threshold: boolean
+  /** Company details for the SARS e@syFile employer record (29 Dec 2026). See lib/sars-codes.ts. */
+  sars_details: import('@/lib/sars-codes').SarsDetails
+  /** Which SARS code each payslip line goes under on the IRP5 (29 Dec 2026). See lib/sars-codes.ts. */
+  sars_codes: import('@/lib/sars-codes').SarsCodeSettings
 }
 
 export interface JobContractorDocument {

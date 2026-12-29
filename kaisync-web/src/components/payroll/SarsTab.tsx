@@ -11,6 +11,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { loadPayrollSettings } from '@/lib/payroll-settings'
+import { SarsCodesCard } from '@/components/payroll/SarsCodesCard'
 import { companyLetterhead } from '@/lib/letterhead'
 import { buildEmp201Pdf } from '@/lib/sars-pdf'
 import {
@@ -377,6 +378,8 @@ export function SarsTab() {
           </section>
         </>
       )}
+
+      {companyId && <SarsCodesCard companyId={companyId} taxYear={taxYear} />}
 
       <section className="card px-3 py-2.5">
         <p className="section-label mb-1">IRP5 / IT3(a) and EMP501</p>

@@ -1,3 +1,4 @@
+import { DEFAULT_SARS_CODES, EMPTY_SARS_DETAILS, parseSarsCodes, parseSarsDetails } from '@/lib/sars-codes'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { PayrollSettings } from '@/types/database'
 import { DEFAULT_COMPANY_TIMEZONE } from '@/lib/timezone'
@@ -53,6 +54,8 @@ export const PAYROLL_SETTINGS_DEFAULTS: Omit<PayrollSettings, 'id' | 'company_id
   sunday_other_rate: 2,
   holiday_worked_rate: 2,
   sunday_holiday_above_threshold: false,
+  sars_details: EMPTY_SARS_DETAILS,
+  sars_codes: DEFAULT_SARS_CODES,
 }
 
 type Prefs = Record<string, unknown>
@@ -142,6 +145,8 @@ export function prefsToPayrollSettings(
     sunday_other_rate: Math.min(5, Math.max(2, asNumber(p.sunday_other_rate, d.sunday_other_rate))),
     holiday_worked_rate: Math.min(5, Math.max(2, asNumber(p.holiday_worked_rate, d.holiday_worked_rate))),
     sunday_holiday_above_threshold: asBool(p.sunday_holiday_above_threshold, d.sunday_holiday_above_threshold),
+    sars_details: parseSarsDetails(p.sars_details),
+    sars_codes: parseSarsCodes(p.sars_codes),
   }
 }
 

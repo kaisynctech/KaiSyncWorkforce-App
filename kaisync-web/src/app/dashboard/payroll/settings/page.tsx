@@ -12,6 +12,7 @@ import {
 } from '@/lib/payroll-settings'
 import type { PayrollSettings } from '@/types/database'
 import { taxTableFor, taxYearFromRow, type TaxYearTable } from '@/lib/payroll/sars-paye'
+import { SarsDetailsCard } from '@/components/payroll/SarsDetailsCard'
 
 function Sw({ checked, onChange, id }: { checked: boolean; onChange: (v: boolean) => void; id?: string }) {
   return (
@@ -345,6 +346,8 @@ export default function PayrollSettingsPage() {
             SDL applies when the company&apos;s pay is over R500 000 a year. Employer UIF (1%) is always added. ETI is worked out per person from their ID number, date of birth, start date, pay and hours; switch off people who are connected to the owner or are domestic workers on their profile.
           </p>
         </div>
+
+        <SarsDetailsCard value={s.sars_details} onChange={v => set('sars_details', v)} />
 
         {sars && (
           <div className="card p-4">
