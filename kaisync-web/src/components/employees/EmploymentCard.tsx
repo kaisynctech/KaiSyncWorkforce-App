@@ -14,6 +14,7 @@ type Person = ContractPerson & { id: string; company_id: string; is_active: bool
 type Event = { id: string; kind: 'ended' | 'end_changed' | 'reactivated' | 'rehired'; event_date: string; reason: number | null; note: string | null; previous: Record<string, unknown> | null; created_by_name: string | null; created_at: string }
 
 const day = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })
+const whenSaved = (ts: string) => new Date(ts).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' })
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const rpc = (fn: string, args: Record<string, unknown>) => (createClient().rpc as any)(fn, args) as Promise<{ error: { message: string } | null }>
@@ -160,7 +161,7 @@ export function EmploymentCard({ employeeId, onChanged }: { employeeId: string; 
                   <td className={td}>{[reasonLabel(e.reason), e.note].filter(Boolean).join(' · ') || '—'}
                     {e.kind === 'rehired' && e.previous?.employment_date ? <div className="text-[11px] text-text-secondary">Previous start {day(String(e.previous.employment_date))}, last day {e.previous.termination_date ? day(String(e.previous.termination_date)) : '—'}</div> : null}
                   </td>
-                  <td className={td}>{e.created_by_name ?? '—'}<div className="text-[11px] text-text-secondary">{day(e.created_at)}</div></td>
+                  <td className={td}>{e.created_by_name ?? '—'}<div className="text-[11px] text-text-secondary">{whenSaved(e.created_at)}</div></td>
                 </tr>
               ))}</tbody>
             </table>

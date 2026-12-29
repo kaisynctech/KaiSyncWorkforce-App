@@ -11,6 +11,7 @@ type Change = { from: string | null; to: string | null }
 type Row = { id: string; effective_date: string; created_at: string; changes: Record<string, Change>; note: string | null; changed_by_name: string | null }
 
 const day = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })
+const whenSaved = (ts: string) => new Date(ts).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' })
 const LABEL: Record<string, string> = { branch: 'Branch', department: 'Department', position: 'Position', manager: 'Manager' }
 const ERRORS: Record<string, string> = { NOT_ALLOWED: 'Only HR or the owner can change this.', BAD_DATE: 'Check the date.' }
 
@@ -61,7 +62,7 @@ export function JobChangesCard({ employeeId, refreshKey = '' }: { employeeId: st
                 <td className={td}>{Object.entries(r.changes ?? {}).map(([k, c]) => (
                   <div key={k}><span className="text-text-secondary">{LABEL[k] ?? k}:</span> {c.from ?? '—'} → <span className="font-medium">{c.to ?? '—'}</span></div>
                 ))}</td>
-                <td className={td}>{r.changed_by_name ?? '—'}<div className="text-[11px] text-text-secondary">{day(r.created_at)}</div></td>
+                <td className={td}>{r.changed_by_name ?? '—'}<div className="text-[11px] text-text-secondary">{whenSaved(r.created_at)}</div></td>
                 <td className={td}>{edit?.id === r.id
                   ? <input aria-label="Note" className={`${inp} w-56`} maxLength={300} placeholder="e.g. Moved to the Durban site" value={edit.note} onChange={e => setEdit({ ...edit, note: e.target.value })} />
                   : (r.note ?? '')}</td>

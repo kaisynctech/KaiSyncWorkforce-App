@@ -10,6 +10,7 @@ import { salaryViews, type SalaryRow, type SalaryView } from '@/lib/salary-histo
 
 const COLS = 'id, effective_date, created_at, kind, monthly_salary, hourly_rate, daily_rate, pay_by_hour, pay_basis, changed_by_name, note'
 const day = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })
+const whenSaved = (ts: string) => new Date(ts).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' })
 const ERRORS: Record<string, string> = { NOT_ALLOWED: 'Only HR or the owner can change this.', BAD_DATE: 'Check the date.', BASELINE_DATE: 'The first row is the pay on the day history started: its date can\'t change.' }
 
 export function SalaryHistoryCard({ employeeId, refreshKey = 0 }: { employeeId: string; refreshKey?: number }) {
@@ -58,7 +59,7 @@ export function SalaryHistoryCard({ employeeId, refreshKey = 0 }: { employeeId: 
                   : day(r.effective_date)}</td>
                 <td className={`${td} whitespace-nowrap`}>{r.pay}</td>
                 <td className={td}>{r.kind === 'baseline' ? <span className="text-text-secondary">Pay when history started</span> : r.kind === 'start' ? <span className="text-text-secondary">Starting pay</span> : r.change ?? '—'}</td>
-                <td className={td}>{r.changed_by_name ?? '—'}<div className="text-[11px] text-text-secondary">{day(r.created_at)}</div></td>
+                <td className={td}>{r.changed_by_name ?? '—'}<div className="text-[11px] text-text-secondary">{whenSaved(r.created_at)}</div></td>
                 <td className={td}>{edit?.id === r.id
                   ? <input aria-label="Note" className={`${inp} w-56`} maxLength={300} placeholder="e.g. Annual increase" value={edit.note} onChange={e => setEdit({ ...edit, note: e.target.value })} />
                   : (r.note ?? '')}</td>
