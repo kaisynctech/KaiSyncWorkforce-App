@@ -32,6 +32,9 @@ import {
   updateEmployee,
 } from '@/lib/employees'
 import { refreshCurrentPendingPayslip } from '@/lib/payroll'
+import { bceaNoticeWeeks, isFixedTerm } from '@/lib/contract-details'
+
+const todayLocalIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 import type { Branch, ShiftTemplate, Employee } from '@/types/database'
 
 const ACCOUNT_TYPES = ['Cheque', 'Savings', 'Transmission']
@@ -89,6 +92,12 @@ export default function EditEmployeePage({
   const [etiConnected, setEtiConnected] = useState(false)
   const [etiDomestic, setEtiDomestic] = useState(false)
   const [etiInitial, setEtiInitial] = useState('false|false')
+  // Contract details (separate save; loaded on their own so the rest of the page never depends on them).
+  const [contractEnd, setContractEnd] = useState('')
+  const [fixedTermReason, setFixedTermReason] = useState('')
+  const [probationEnd, setProbationEnd] = useState('')
+  const [noticeWeeks, setNoticeWeeks] = useState('')
+  const [contractInitial, setContractInitial] = useState<string | null>(null)
   // Sunday / public holiday pay rule (BCEA s16, s18), 23 Dec 2026.
   const [shRule, setShRule] = useState<'company' | 'senior_manager' | 'agreement'>('company')
   const [shAgreement, setShAgreement] = useState('')
@@ -186,6 +195,12 @@ export default function EditEmployeePage({
     }
     setManagerId(emp.manager_id ?? '')
     setEmploymentDate(emp.employment_date ?? '')
+    void createClient().from('employees').select('contract_end_date, fixed_term_reason, probation_end_date, notice_weeks' as never).eq('id', id).maybeSingle().then(({ data, error: cErr }) => {
+      if (cErr || !data) return
+      const c = data as unknown as { contract_end_date: string | null; fixed_term_reason: string | null; probation_end_date: string | null; notice_weeks: number | null }
+      setContractEnd(c.contract_end_date ?? ''); setFixedTermReason(c.fixed_term_reason ?? ''); setProbationEnd(c.probation_end_date ?? ''); setNoticeWeeks(c.notice_weeks ? String(c.notice_weeks) : '')
+      setContractInitial(`${c.contract_end_date ?? ''}|${c.fixed_term_reason ?? ''}|${c.probation_end_date ?? ''}|${c.notice_weeks ?? ''}`)
+    })
     setMonthlySalary(emp.monthly_salary?.toString() ?? '')
     setPayByHour(emp.pay_by_hour ?? false)
     setPayBasis(emp.pay_basis ?? 'hourly')
@@ -318,6 +333,16 @@ export default function EditEmployeePage({
       setSaving(false)
       setError(updated.message)
       return
+    }
+    if (contractInitial !== null && `${contractEnd}|${fixedTermReason.trim()}|${probationEnd}|${noticeWeeks}` !== contractInitial) {
+      if (contractEnd && employmentDate && contractEnd < employmentDate) { setSaving(false); setError('Profile saved. Contract details were not saved: the contract end date is before the employment date.'); return }
+      if (noticeWeeks && (Number(noticeWeeks) < 1 || Number(noticeWeeks) > 52)) { setSaving(false); setError('Profile saved. Contract details were not saved: notice period must be 1 to 52 weeks.'); return }
+      if (probationEnd && employmentDate && probationEnd < employmentDate) { setSaving(false); setError('Profile saved. Contract details were not saved: probation ends before the employment date.'); return }
+      const { error: cErr } = await supabase.from('employees').update({
+        contract_end_date: contractEnd || null, fixed_term_reason: fixedTermReason.trim() || null,
+        probation_end_date: probationEnd || null, notice_weeks: noticeWeeks ? Number(noticeWeeks) : null,
+      } as never).eq('id', id)
+      if (cErr) { setSaving(false); setError(`Profile saved. Contract details were not saved: ${cErr.message}`); return }
     }
     if (`${etiConnected}|${etiDomestic}` !== etiInitial) {
       const { error: etiError } = await supabase.rpc('hr_set_employee_eti' as never, { p_employee_id: id, p_connected: etiConnected, p_domestic: etiDomestic } as never)
@@ -587,6 +612,22 @@ export default function EditEmployeePage({
             {managers.map(m => <option key={m.id} value={m.id}>{m.name} {m.surname}</option>)}
           </FormSelect>
           <FormDateInput label="Employment date" value={employmentDate} onChange={e => setEmploymentDate(e.target.value)} />
+          {contractInitial !== null && (
+            <>
+              {(isFixedTerm({ employment_type: employmentType }) || contractEnd) && (
+                <>
+                  <FormDateInput label="Contract end date (fixed term)" value={contractEnd} onChange={e => setContractEnd(e.target.value)} />
+                  <FormField label="Reason for the fixed term (e.g. project, seasonal, replacing someone on leave)">
+                    <input value={fixedTermReason} maxLength={300} onChange={e => setFixedTermReason(e.target.value)} className={entryClass} />
+                  </FormField>
+                </>
+              )}
+              <FormDateInput label="Probation ends" value={probationEnd} onChange={e => setProbationEnd(e.target.value)} />
+              <FormField label={`Notice period (weeks) · BCEA minimum now: ${bceaNoticeWeeks(employmentDate || null, todayLocalIso(), etiDomestic)}`}>
+                <input type="number" min={1} max={52} step={1} value={noticeWeeks} placeholder="BCEA minimum" onChange={e => setNoticeWeeks(e.target.value.replace(/\D/g, ''))} className={entryClass} />
+              </FormField>
+            </>
+          )}
         </SectionCard>
 
         <SectionCard title="RATES & HOURS">

@@ -5,6 +5,7 @@ import { Suspense, useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { contractWarnings, type ContractPerson, type ContractWarning } from '@/lib/contract-details'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { getInitials } from '@/lib/utils'
 import { listBranches, listEmployeeDirectory, listEmployeesScoped, setEmployeeBranchGeofence } from '@/lib/employees'
@@ -300,6 +301,7 @@ function EmployeesPageInner() {
   const [pendingNameCol, setPendingNameCol] = useState('')
   const [pendingEmailCol, setPendingEmailCol] = useState('')
 
+  const todayLocal = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
   // People with a last day who are still active (leaving soon, or last day passed): shown above the list.
   const [leaving, setLeaving] = useState<{ id: string; name: string; surname: string; termination_date: string }[]>([])
   useEffect(() => {
@@ -308,9 +310,19 @@ function EmployeesPageInner() {
       .then(({ data }) => setLeaving(((data ?? []) as { id: string; name: string; surname: string; termination_date: string }[])))
   }, [companyId])
   const leavingShown = scopedIds ? leaving.filter(l => scopedIds.has(l.id)) : leaving
+  // Contract reminders (fixed-term end dates, probation, LRA s198B): active people only.
+  const [contractRows, setContractRows] = useState<(ContractPerson & { id: string; name: string; surname: string })[]>([])
+  useEffect(() => {
+    if (!companyId) return
+    void createClient().from('employees').select('id, name, surname, is_active, termination_date, employment_type, employment_date, contract_end_date, fixed_term_reason, probation_end_date, notice_weeks, monthly_salary, hourly_rate, daily_rate, daily_hours, work_days_weekly, pay_by_hour, pay_basis, eti_domestic_worker' as never)
+      .eq('company_id', companyId).eq('is_active', true)
+      .then(({ data, error: cErr }) => { if (!cErr) setContractRows((data ?? []) as unknown as (ContractPerson & { id: string; name: string; surname: string })[]) })
+  }, [companyId])
+  const contractFlags = (scopedIds ? contractRows.filter(r => scopedIds.has(r.id)) : contractRows)
+    .flatMap(r => contractWarnings(r, todayLocal).map(w => ({ ...w, id: r.id, who: `${r.name} ${r.surname}`.trim() })))
+  const flagGroup = (kind: ContractWarning['kind']) => contractFlags.filter(f => f.kind === kind)
   const leavingById = new Map(leavingShown.map(l => [l.id, l.termination_date]))
   const leaveDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })
-  const todayLocal = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
 
   // ── Init & lazy loading ───────────────────────────────────────────────────
   useEffect(() => { init() }, [])
@@ -828,6 +840,20 @@ function EmployeesPageInner() {
       {/* ════════════════════════════════════════════════════════════════════ */}
       {tab === 'employees' && (
         <>
+          {contractFlags.some(f => f.kind !== 'notice') && (
+            <div className="mb-3 border-l-2 border-l-primary pl-3 text-[12.5px] space-y-0.5">
+              {([['ended', 'Contract ended, still active', 'text-[#991B1B]'], ['ending', 'Contract ends within 30 days', 'text-[#92400E]'], ['probation', 'Probation ends within 14 days', 'text-[#92400E]'], ['no_end', 'Fixed-term contract with no end date', 'text-[#92400E]'], ['s198b', 'Fixed term over 3 months, earning below the BCEA threshold, no reason given (LRA s198B)', 'text-[#92400E]']] as const).map(([kind, label, cls]) => {
+                const list = flagGroup(kind)
+                if (!list.length) return null
+                return (
+                  <p key={kind} className={cls}>{label} ({list.length}):{' '}
+                    {list.slice(0, 10).map((l, i) => <span key={l.id}>{i > 0 && ', '}<Link className="underline" href={`/dashboard/employees/${l.id}`}>{l.who}</Link></span>)}
+                    {list.length > 10 ? ` and ${list.length - 10} more` : ''}
+                  </p>
+                )
+              })}
+            </div>
+          )}
           {leavingShown.length > 0 && (
             <div className="mb-3 border-l-2 border-l-primary pl-3 text-[12.5px] space-y-0.5">
               {leavingShown.filter(l => l.termination_date <= todayLocal).length > 0 && (

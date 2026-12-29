@@ -8,8 +8,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { UIF_END_REASONS, employmentStatus, endErrorText, reasonLabel } from '@/lib/employment-end'
+import { bceaNoticeWeeks, contractWarnings, type ContractPerson } from '@/lib/contract-details'
 
-type Person = { id: string; company_id: string; is_active: boolean; employment_date: string | null; termination_date: string | null; termination_reason: number | null; termination_note: string | null }
+type Person = ContractPerson & { id: string; company_id: string; is_active: boolean; employment_date: string | null; termination_date: string | null; termination_reason: number | null; termination_note: string | null }
 type Event = { id: string; kind: 'ended' | 'end_changed' | 'reactivated' | 'rehired'; event_date: string; reason: number | null; note: string | null; previous: Record<string, unknown> | null; created_by_name: string | null; created_at: string }
 
 const day = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -35,7 +36,7 @@ export function EmploymentCard({ employeeId, onChanged }: { employeeId: string; 
   const load = useCallback(async () => {
     const supabase = createClient()
     const [e, h] = await Promise.all([
-      supabase.from('employees').select('id, company_id, is_active, employment_date, termination_date, termination_reason, termination_note').eq('id', employeeId).maybeSingle(),
+      supabase.from('employees').select('id, company_id, is_active, employment_date, termination_date, termination_reason, termination_note, employment_type, contract_end_date, fixed_term_reason, probation_end_date, notice_weeks, monthly_salary, hourly_rate, daily_rate, daily_hours, work_days_weekly, pay_by_hour, pay_basis, eti_domestic_worker').eq('id', employeeId).maybeSingle(),
       supabase.from('employee_employment_events' as never).select('id, kind, event_date, reason, note, previous, created_by_name, created_at').eq('employee_id', employeeId).order('created_at', { ascending: false }),
     ])
     const person = (e.data ?? null) as unknown as Person | null
@@ -53,7 +54,11 @@ export function EmploymentCard({ employeeId, onChanged }: { employeeId: string; 
 
   function open(m: 'end' | 'reactivate') {
     setMsg(null); setMode(m); setNote('')
-    if (m === 'end') { setLastDay(p!.termination_date ?? ''); setReason(p!.termination_reason ? String(p!.termination_reason) : '') }
+    if (m === 'end') {
+      const ended = !p!.termination_date && p!.contract_end_date && p!.contract_end_date < today
+      setLastDay(p!.termination_date ?? (ended ? p!.contract_end_date! : ''))
+      setReason(p!.termination_reason ? String(p!.termination_reason) : ended ? '5' : '')
+    }
     else { setRehire(false); setStart('') }
   }
 
@@ -86,10 +91,14 @@ export function EmploymentCard({ employeeId, onChanged }: { employeeId: string; 
             {status === 'inactive' && <span className="text-text-secondary">Inactive</span>}
           </td></tr>
           <tr><td className={`${td} text-text-secondary`}>Started</td><td className={td}>{p.employment_date ? day(p.employment_date) : '—'}</td></tr>
+          {p.contract_end_date && <tr><td className={`${td} text-text-secondary`}>Contract ends</td><td className={td}>{day(p.contract_end_date)}{p.fixed_term_reason ? ` · ${p.fixed_term_reason}` : ''}</td></tr>}
+          {p.probation_end_date && <tr><td className={`${td} text-text-secondary`}>Probation ends</td><td className={td}>{day(p.probation_end_date)}</td></tr>}
+          <tr><td className={`${td} text-text-secondary`}>Notice period</td><td className={td}>{p.notice_weeks ? `${p.notice_weeks} week${p.notice_weeks === 1 ? '' : 's'}` : `BCEA minimum (${bceaNoticeWeeks(p.employment_date, today, !!p.eti_domestic_worker)} week${bceaNoticeWeeks(p.employment_date, today, !!p.eti_domestic_worker) === 1 ? '' : 's'} now)`}</td></tr>
           {p.termination_date && <tr><td className={`${td} text-text-secondary`}>Last day</td><td className={td}>{day(p.termination_date)}</td></tr>}
           {p.termination_reason && <tr><td className={`${td} text-text-secondary`}>Reason</td><td className={td}>{reasonLabel(p.termination_reason)}{p.termination_note ? ` · ${p.termination_note}` : ''}</td></tr>}
         </tbody></table>
 
+        {contractWarnings(p, today).map(w => <p key={w.text} className={`text-[12.5px] ${w.level === 'bad' ? 'text-[#991B1B]' : 'text-[#92400E]'}`}>{w.text}</p>)}
         {msg && <p className={`text-[12.5px] ${msg.ok ? 'text-[#166534]' : 'text-[#991B1B]'}`}>{msg.text}</p>}
 
         {canAct && !mode && (
