@@ -31,7 +31,28 @@ function isStandalone(): boolean {
   return window.matchMedia?.('(display-mode: standalone)').matches || (navigator as any).standalone === true
 }
 
-type Support = 'checking' | 'on' | 'off' | 'blocked' | 'ios_home' | 'unsupported'
+type Support = 'checking' | 'on' | 'off' | 'blocked' | 'ios_home' | 'unsupported' | 'not_required'
+
+/**
+ * Whether clock reminders apply to this worker ("Required to clock in: No" means no reminders, 29 Dec 2026).
+ * Kept per employee so the Clock button can check it in the same tap without waiting.
+ * If the check fails, the worker is treated as required (how it worked before).
+ */
+const clockRequiredFor = new Map<string, boolean>()
+export async function loadClockRequired(ids: () => WorkerIds): Promise<boolean> {
+  const { companyId, employeeId, token } = ids()
+  if (!companyId || !employeeId) return true
+  const known = clockRequiredFor.get(employeeId)
+  if (known !== undefined) return known
+  try {
+    const { data, error } = await rpc('employee_clock_required', { p_company_id: companyId, p_employee_id: employeeId, p_session_token: token })
+    if (error || typeof data !== 'boolean') return true
+    clockRequiredFor.set(employeeId, data)
+    return data
+  } catch {
+    return true
+  }
+}
 
 async function savePush(ids: () => WorkerIds, sub: PushSubscription) {
   const { companyId, employeeId, token } = ids()
@@ -52,6 +73,8 @@ const REMINDERS_EVENT = 'kaisync:clock-reminders'
  */
 export function ensureClockReminders(ids: () => WorkerIds): Promise<Support> {
   if (typeof window === 'undefined') return Promise.resolve('unsupported')
+  const emp = ids().employeeId
+  if (emp && clockRequiredFor.get(emp) === false) return Promise.resolve('not_required')
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
     return Promise.resolve(isIos() && !isStandalone() ? 'ios_home' : 'unsupported')
   }
@@ -87,6 +110,7 @@ export function ReminderSetupBar({ ids, ready }: { ids: () => WorkerIds; ready: 
 
   const check = useCallback(async () => {
     if (typeof window === 'undefined') return
+    if (!(await loadClockRequired(ids))) { setState('not_required'); return }
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
       setState(isIos() && !isStandalone() ? 'ios_home' : 'unsupported')
       return
@@ -138,7 +162,7 @@ export function ReminderSetupBar({ ids, ready }: { ids: () => WorkerIds; ready: 
     setBusy(false)
   }
 
-  if (!ready || state === 'checking' || state === 'on' || state === 'unsupported') return null
+  if (!ready || state === 'checking' || state === 'on' || state === 'unsupported' || state === 'not_required') return null
 
   if (state === 'ios_home') {
     return (

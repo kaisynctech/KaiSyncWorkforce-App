@@ -52,7 +52,7 @@ import { PayslipEmailNotice, type PayslipEmailSummary } from '@/components/payro
 import { companyLetterhead } from '@/lib/letterhead'
 import { StepUpDialog } from '@/components/step-up-dialog'
 import { isUnpaidLeave } from '@/lib/payroll/leave-days'
-import { payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
+import { overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
 import { isPayItemLine, mergePayItemLines, parsePayItems, payeBaseWith, uifBaseWith, type PayItems } from '@/lib/payroll/pay-items'
 import { autoUif, taxablePay } from '@/lib/payroll/slip-tax'
@@ -1382,10 +1382,9 @@ export default function PayslipDetailPage() {
     const rate = moneyValue(overtimeRateText)
     const closedDays = days.filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen)
     const rawHours = closedDays.reduce((sum, day) => sum + day.overtimeHours, 0)
-    const hours = closedDays.reduce((sum, day) => (
-      sum + payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day)))
-    ), 0)
-    const otAmount = hours > 0 && rate > 0 ? Math.round(hours * rate * 100) / 100 : 0
+    const payable = closedDays.map(day => payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day))))
+    const hours = payable.reduce((sum, h) => sum + h, 0)
+    const otAmount = overtimePayForHours(payable, rate)
     // Sunday / public holiday pay is paid inside the overtime line (23 Dec 2026).
     const shStored = (() => { const rows = computeSundayHoliday(); return rows.length > 0 ? storeSundayHoliday(rows) : null })()
     shStoredRef.current = shStored
@@ -1651,7 +1650,11 @@ export default function PayslipDetailPage() {
     overtimeLateOffsetDates.includes(dayKey(row)),
   )
   const overtimeLinePay = (hours: number) => Math.round(hours * overtimeHourlyRate * 100) / 100
-  const overtimeTotalPay = Math.round(overtimeRows.reduce((sum, row) => sum + overtimeLinePay(payableHours(row)), 0) * 100) / 100
+  // Same sum as the payslip's Overtime line (total hours × rate, rounded once), not the rounded days added up.
+  const overtimeTotalPay = overtimePayForHours(
+    days.filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen).map(payableHours),
+    overtimeHourlyRate,
+  )
   overtimeWorkedOutRef.current = overtimeTotalPay
 
   /** HR's own overtime total (null: back to the worked-out total). The page works the payslip out again and saves. */
