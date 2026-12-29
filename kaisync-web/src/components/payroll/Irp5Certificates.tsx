@@ -16,6 +16,8 @@ import { buildCertificatesPdf, type CertificateForPdf } from '@/lib/irp5-pdf'
 import { buildEmp501, type Emp501Cert } from '@/lib/emp501'
 import { buildEmp501Pdf, downloadEmp501Excel } from '@/lib/emp501-files'
 import { companyLetterhead } from '@/lib/letterhead'
+import { buildEasyFile, type EasyFileOut, type FileCert } from '@/lib/easyfile-export'
+import { parseSarsDetails } from '@/lib/sars-codes'
 
 type Issued = CertificateForPdf & { id: string; employee_id: string | null; status: 'issued' | 'cancelled'; issued_at: string; released_at: string | null; cancel_reason: string | null }
 type Row = { draft: CertDraft; name: string; leftOn: string | null }
@@ -45,6 +47,8 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [acting, setActing] = useState<{ id: string; kind: 'cancel' | 'release'; text: string } | null>(null)
   const [acceptDate, setAcceptDate] = useState('')
+  const [fileMode, setFileMode] = useState<'TEST' | 'LIVE'>('TEST')
+  const [fileOut, setFileOut] = useState<EasyFileOut | null>(null)
   const yearEnd = new Date(Date.UTC(taxYear, 2, 0)).toISOString().slice(0, 10)
 
   async function load(keepMsg = false) {
@@ -102,6 +106,22 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
     buildEmp501Pdf(e, { letterhead: lh, payeReference: data.employer.paye_reference, sdlReference: data.employer.sdl_reference, uifReference: data.employer.uif_reference }).save(`EMP501 summary ${taxYear}.pdf`)
   }
 
+  function easyFile() {
+    if (!data) return
+    const certs = issued.filter(c => c.status === 'issued') as unknown as FileCert[]
+    const contacts = Object.fromEntries(data.people.map(p => [p.id, { phone: p.phone ?? null, tax_directive_number: p.tax_directive_number ?? null }]))
+    const out = buildEasyFile({
+      taxYear, today: todayIso(), mode: fileMode, certificates: certs, contacts,
+      employer: { ...data.employer, sdlRegistered: data.refs.sdlRegistered, details: parseSarsDetails(data.employer.details) },
+      missing: rows.filter(r => !active.has(r.draft.employee_id)).map(r => r.name),
+    })
+    setFileOut(out)
+    if (!out.text) return
+    const url = URL.createObjectURL(new Blob([out.text], { type: 'text/csv' }))
+    const a = document.createElement('a'); a.href = url; a.download = out.fileName; document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
   async function issue() {
     const list = ready.filter(r => picked.has(r.draft.employee_id))
     if (!list.length) return
@@ -153,7 +173,33 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
         {issuedRows.length > 0 && <button type="button" onClick={() => save(issuedRows, `IRP5 certificates ${taxYear}.pdf`)} className={`${btn} border border-border`}>All issued (PDF)</button>}
         {data && <button type="button" onClick={() => void emp501Pdf()} className={`${btn} border border-border`}>EMP501 summary (PDF)</button>}
         {data && <button type="button" onClick={() => { const e = emp501(); if (e) void downloadEmp501Excel(e, `EMP501 summary ${taxYear}.xlsx`) }} className={`${btn} border border-border`}>EMP501 summary (Excel)</button>}
+        {data && (
+          <span className="inline-flex items-center gap-1">
+            <select aria-label="e@syFile file type" className="h-8 rounded-md border border-border bg-surface px-1.5 text-[12px]" value={fileMode} onChange={e => { setFileMode(e.target.value as 'TEST' | 'LIVE'); setFileOut(null) }}>
+              <option value="TEST">TEST</option><option value="LIVE">LIVE</option>
+            </select>
+            <button type="button" disabled={!issuedRows.length} onClick={easyFile} className={`${btn} border border-border`}>e@syFile file</button>
+          </span>
+        )}
       </div>
+      {fileOut && (
+        <div className="mb-2 border-l-2 border-l-primary pl-2">
+          <p className="text-[12.5px] font-semibold text-text-primary">e@syFile file ({fileMode})</p>
+          {fileOut.text
+            ? <p className="text-[12.5px] text-[#166534]">Downloaded {fileOut.fileName}: {fileOut.certificates} certificate{fileOut.certificates === 1 ? '' : 's'}. Import it in e@syFile ({fileMode === 'TEST' ? 'test only, nothing goes to SARS' : 'for the EMP501 submission'}).</p>
+            : <p className="text-[12.5px] text-[#991B1B]">Not made. Fix these first:</p>}
+          {fileOut.problems.length > 0 && (
+            <table className="border-collapse mt-1"><tbody>
+              {fileOut.problems.map((p, i) => <tr key={`p${i}`}><td className={`${td} font-medium whitespace-nowrap`}>{p.who}</td><td className={`${td} text-[#991B1B]`}>{p.text}</td></tr>)}
+            </tbody></table>
+          )}
+          {fileOut.notes.length > 0 && (
+            <table className="border-collapse mt-1"><tbody>
+              {fileOut.notes.map((p, i) => <tr key={`n${i}`}><td className={`${td} font-medium whitespace-nowrap`}>{p.who}</td><td className={`${td} text-[#92400E]`}>{p.text}</td></tr>)}
+            </tbody></table>
+          )}
+        </div>
+      )}
       {msg && <p className={`text-[12.5px] mb-2 ${msg.ok ? 'text-[#166534]' : 'text-[#991B1B]'}`}>{msg.text}</p>}
 
       {data && (

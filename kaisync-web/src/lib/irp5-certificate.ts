@@ -26,6 +26,7 @@ export type CertPerson = SarsPersonFields & {
   id: string; name: string; surname: string; employee_number?: string | null; tax_number?: string | null; date_of_birth?: string | null
   email?: string | null; bank_account?: string | null; bank_branch_code?: string | null; bank_name?: string | null; account_type?: string | null
   medical_aid_dependants?: number | null; tax_directive_rate_percent?: number | null
+  tax_directive_number?: string | null; phone?: string | null
 }
 export type CertSlip = { period_start: string; period_end: string; paye: number; medicalAid: number }
 

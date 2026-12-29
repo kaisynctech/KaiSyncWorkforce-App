@@ -83,7 +83,7 @@ function drawCertificate(doc: jsPDF, c: CertificateForPdf) {
   ])
   doc.setFont('helvetica', 'normal')
   const line = [addr.unit && `Unit ${addr.unit}`, addr.complex, [addr.street_number, addr.street].filter(Boolean).join(' '), addr.suburb, addr.city, addr.postal_code, addr.country].filter(Boolean).join(', ')
-  doc.text(ascii(`Residential address (3144 - 3150): ${line || '-'}`), L, y); y += 6
+  doc.text(ascii(`Residential address (3211 - 3217): ${line || '-'}`), L, y); y += 6
 
   section('Employer information')
   const d = (c.employer.details ?? {}) as Record<string, string>

@@ -21,7 +21,7 @@ export type YearData = {
   employer: { trading_name: string; paye_reference: string; sdl_reference: string; uif_reference: string; details: Record<string, unknown> }
 }
 
-const PEOPLE_COLS = 'id, name, surname, employee_number, id_number, tax_number, date_of_birth, address, email, bank_account, bank_branch_code, bank_name, account_type, worker_type, employment_date, termination_date, medical_aid_dependants, tax_directive_rate_percent, id_type, passport_country, res_unit, res_complex, res_street_number, res_street, res_suburb, res_city, res_postal_code, res_country'
+const PEOPLE_COLS = 'id, name, surname, employee_number, id_number, tax_number, date_of_birth, address, email, bank_account, bank_branch_code, bank_name, account_type, worker_type, employment_date, termination_date, medical_aid_dependants, tax_directive_rate_percent, tax_directive_number, phone, id_type, passport_country, res_unit, res_complex, res_street_number, res_street, res_suburb, res_city, res_postal_code, res_country'
 
 export async function loadYearData(supabase: SupabaseClient, companyId: string, taxYear: number): Promise<YearData> {
   const start = `${taxYear - 1}-03-01`, end = new Date(Date.UTC(taxYear, 2, 0)).toISOString().slice(0, 10)
