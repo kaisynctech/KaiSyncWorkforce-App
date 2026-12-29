@@ -47,6 +47,7 @@ describe('person checks helpers', () => {
     expect(validTaxNumber('0001339050')).toBe(true)
     expect(validTaxNumber('0001339051')).toBe(false)
     expect(validTaxNumber('4001339050')).toBe(false)
+    expect(validTaxNumber('0667056642')).toBe(true) // SARS BRS Appendix B example 2
   })
   it('date of birth from ID, bank account type', () => {
     expect(birthFromId('8001015009087', '2026-12-29')).toBe('1980-01-01')

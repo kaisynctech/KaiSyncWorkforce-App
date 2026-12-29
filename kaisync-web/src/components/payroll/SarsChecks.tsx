@@ -8,10 +8,10 @@
 import { Fragment, useState } from 'react'
 import { SarsDetailsPersonCard } from '@/components/employees/SarsDetailsPersonCard'
 import { createClient } from '@/lib/supabase/client'
-import { loadPayrollSettings } from '@/lib/payroll-settings'
-import { codeLabel, parseSarsDetails, sarsDetailsIssues } from '@/lib/sars-codes'
+import { loadYearData } from '@/lib/sars-year-data'
+import { codeLabel } from '@/lib/sars-codes'
 import { incomeTotal } from '@/lib/irp5-figures'
-import { yearChecks, type CheckFiling, type CheckPerson, type CheckResult, type CheckSlip, type OpeningAmount, type OpeningEmp201, type OpeningPerson } from '@/lib/sars-checks'
+import { yearChecks, type CheckResult } from '@/lib/sars-checks'
 
 const R = (v: number) => v.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const monthName = (m: string) => new Date(`${m.slice(0, 7)}-01T00:00:00`).toLocaleDateString('en-ZA', { month: 'short', year: 'numeric' })
@@ -30,44 +30,8 @@ export function SarsChecks({ companyId, taxYear }: { companyId: string; taxYear:
   async function run() {
     setBusy(true); setError(null)
     try {
-      const supabase = createClient()
-      const start = `${taxYear - 1}-03-01`, end = new Date(Date.UTC(taxYear, 2, 0)).toISOString().slice(0, 10)
-      const slips: CheckSlip[] = []
-      for (let from = 0; ; from += 1000) {
-        const { data, error: e } = await supabase.from('payment_approvals')
-          .select('id, employee_id, status, period_start, period_end, gross_pay, paye_amount, uif_employee, uif_employer, sdl_amount, eti_amount, earnings_breakdown, deductions_breakdown, payslip_lines, pay_items, sunday_holiday')
-          .eq('company_id', companyId).gte('period_start', start).lte('period_start', end).order('period_start').order('id').range(from, from + 999)
-        if (e) throw new Error(e.message)
-        slips.push(...((data ?? []) as unknown as CheckSlip[]))
-        if ((data ?? []).length < 1000) break
-      }
-      const [emp, ppl, amt, e201, fil, settings, company] = await Promise.all([
-        supabase.from('employees').select('id, name, surname, employee_number, id_number, tax_number, date_of_birth, address, bank_account, bank_branch_code, account_type, worker_type, employment_date, termination_date, id_type, passport_country, res_unit, res_complex, res_street_number, res_street, res_suburb, res_city, res_postal_code, res_country').eq('company_id', companyId),
-        supabase.from('payroll_opening_people' as never).select('employee_id, period_from, period_to, interim_certificate, import:payroll_opening_imports!inner(removed_at)').eq('company_id', companyId).eq('tax_year', taxYear).is('import.removed_at', null),
-        supabase.from('payroll_opening_amounts' as never).select('employee_id, code, amount, import:payroll_opening_imports!inner(removed_at)').eq('company_id', companyId).eq('tax_year', taxYear).is('import.removed_at', null),
-        supabase.from('payroll_opening_emp201' as never).select('month, paye, sdl, uif, eti, paid_amount, import:payroll_opening_imports!inner(removed_at)').eq('company_id', companyId).eq('tax_year', taxYear).is('import.removed_at', null),
-        supabase.from('payroll_sars_filings' as never).select('period_start, paye, sdl, uif, eti, total_due, amount_paid').eq('company_id', companyId).gte('period_start', start).lte('period_start', end),
-        loadPayrollSettings(supabase, companyId),
-        supabase.from('companies').select('name').eq('id', companyId).maybeSingle(),
-      ])
-      const err = [emp, ppl, amt, e201, fil].find(r => r.error)?.error
-      if (err) throw new Error(err.message)
-      if (!settings.ok) throw new Error(settings.message)
-      const s = settings.settings
-      const num = (v: unknown) => Number(v ?? 0)
-      setResult(yearChecks({
-        taxYear, today: todayIso(), slips,
-        people: (emp.data ?? []) as CheckPerson[],
-        codes: s.sars_codes,
-        opening: {
-          people: (ppl.data ?? []) as unknown as OpeningPerson[],
-          amounts: ((amt.data ?? []) as unknown as OpeningAmount[]).map(a => ({ ...a, amount: num(a.amount) })),
-          emp201: ((e201.data ?? []) as unknown as OpeningEmp201[]).map(e => ({ ...e, paye: num(e.paye), sdl: num(e.sdl), uif: num(e.uif), eti: num(e.eti), paid_amount: e.paid_amount === null ? null : num(e.paid_amount) })),
-        },
-        filings: (fil.data ?? []) as unknown as CheckFiling[],
-        refs: { paye: s.paye_reference, uif: s.uif_reference, sdl: s.sdl_reference, sdlRegistered: s.sdl_registered },
-        detailsIssues: sarsDetailsIssues(parseSarsDetails(s.sars_details), ((company.data as { name?: string } | null)?.name) ?? ''),
-      }))
+      const d = await loadYearData(createClient(), companyId, taxYear)
+      setResult(yearChecks({ taxYear, today: todayIso(), slips: d.slips, people: d.people, codes: d.codes, opening: d.opening, filings: d.filings, refs: d.refs, detailsIssues: d.detailsIssues }))
       setRanAt(new Date().toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' }))
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The checks could not run.')

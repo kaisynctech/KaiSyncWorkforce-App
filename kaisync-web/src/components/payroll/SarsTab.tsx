@@ -14,6 +14,7 @@ import { loadPayrollSettings } from '@/lib/payroll-settings'
 import { SarsCodesCard } from '@/components/payroll/SarsCodesCard'
 import { BeforeKaisync } from '@/components/payroll/BeforeKaisync'
 import { SarsChecks } from '@/components/payroll/SarsChecks'
+import { Irp5Certificates } from '@/components/payroll/Irp5Certificates'
 import { companyLetterhead } from '@/lib/letterhead'
 import { buildEmp201Pdf } from '@/lib/sars-pdf'
 import {
@@ -395,11 +396,7 @@ export function SarsTab() {
       {companyId && !loading && <BeforeKaisync companyId={companyId} taxYear={taxYear} firstKaisyncMonth={firstMonth ?? null} payeReference={prefs.paye} />}
       {companyId && !loading && <SarsChecks companyId={companyId} taxYear={taxYear} />}
 
-      <section className="card px-3 py-2.5">
-        <p className="section-label mb-1">IRP5 / IT3(a) and EMP501</p>
-        <p className="text-[12.5px] text-text-primary">Coming before SARS&apos;s annual filing opens on <b>1 April 2027</b>: an IRP5 or IT3(a) for each person, and the EMP501 file for SARS e@syFile.</p>
-        <p className="text-[11.5px] text-text-secondary mt-0.5">KaiSync can&apos;t send these to SARS for you: you file them on eFiling / e@syFile with the figures and files from here.</p>
-      </section>
+      {companyId && !loading && <Irp5Certificates companyId={companyId} taxYear={taxYear} />}
     </div>
   )
 }
