@@ -57,6 +57,7 @@ import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { exactOvertimeRate, overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
 import { annualPayments } from '@/lib/payroll/final-pay'
+import { earningsChanged, retaxForEarnings } from '@/lib/payroll/retax-extras'
 import { isPayItemLine, mergePayItemLines, parsePayItems, payeBaseWith, uifBaseWith, type PayItems } from '@/lib/payroll/pay-items'
 import { autoUif, taxablePay } from '@/lib/payroll/slip-tax'
 import {
@@ -460,6 +461,8 @@ export default function PayslipDetailPage() {
   const [payItems, setPayItems] = useState<PayItems | null>(null)
   const payItemsRef = useRef<PayItems | null>(null)
   extraRef.current = { earnings: extraEarnings, deductions: extraDeductions, meibcApplied }
+  // Extra earnings as last saved: when a save changes them, PAYE and UIF are worked out again (30 Dec 2026).
+  const savedEarningsRef = useRef<PayslipExtraLine[] | null>(null)
   const [bonusAmount, setBonusAmount] = useState('')
   const [bonusNote, setBonusNote] = useState('')
   const [salaryInput, setSalaryInput] = useState('')
@@ -932,6 +935,7 @@ export default function PayslipDetailPage() {
     setExtraDeductions(nextDeductions)
     setMeibcApplied(nextMeibc)
     extraRef.current = { earnings: nextEarnings, deductions: nextDeductions, meibcApplied: nextMeibc }
+    savedEarningsRef.current = nextEarnings
     if (p.company_id === WINTERSTECH_COMPANY_ID && p.status === 'pending' && savedLines?.meibcApplied !== true) {
       const seededDates = (savedLines as { unpaidAbsenceDates?: unknown } | null)?.unpaidAbsenceDates
       const seeded = await savePayslipLines(supabase, p.company_id, paymentId, {
@@ -1292,7 +1296,7 @@ export default function PayslipDetailPage() {
   }
 
   async function saveLines(
-    next: SlipLines,
+    nextIn: SlipLines,
     flags?: { payFull?: boolean; waive?: boolean; unpaidAbsenceDates?: string[]; overtimeLateOffsetDates?: string[] },
     extras?: { earnings: PayslipExtraLine[]; deductions: PayslipExtraLine[]; meibcApplied: boolean },
   ) {
@@ -1300,6 +1304,35 @@ export default function PayslipDetailPage() {
     setBusy(true)
     setErrorMsg(null)
     const extra = extras ?? extraRef.current
+    let next = nextIn
+    const oldEarnings = savedEarningsRef.current
+    if (oldEarnings && earningsChanged(oldEarnings, extra.earnings)) {
+      const retaxed = retaxForEarnings({
+        regular: moneyValue(next.regular),
+        overtime: moneyValue(next.overtime),
+        bonus: moneyValue(next.bonus),
+        incentive: moneyValue(next.incentive),
+        refund: moneyValue(next.refund),
+        unpaidLeave: moneyValue(next.unpaidLeave),
+        paye: moneyValue(next.paye),
+        uif: moneyValue(next.uif),
+        oldEarnings,
+        newEarnings: extra.earnings,
+        payItems: payItemsRef.current,
+        table: taxTableFor(payment.period_end, taxYears),
+        dateOfBirth,
+        allowances: payeAllowances,
+        uifRatePercent: personPay.uif_rate_percent > 0 ? personPay.uif_rate_percent : uifRate,
+        uifCeiling,
+        uifFixed: uifTypedRef.current ? 0 : personPay.uif_fixed_amount,
+        uifExempt: personPay.uif_exempt,
+      })
+      if (Math.abs(retaxed.paye - moneyValue(next.paye)) >= 0.01 || Math.abs(retaxed.uif - moneyValue(next.uif)) >= 0.01) {
+        next = { ...next, paye: moneyText(retaxed.paye), uif: moneyText(retaxed.uif) }
+        setLines(next)
+      }
+    }
+    const uifTyped = uifTypedRef.current
     const supabase = createClient()
     const result = await savePayslipLines(supabase, payment.company_id, paymentId, {
       regular: moneyValue(next.regular),
@@ -1329,6 +1362,7 @@ export default function PayslipDetailPage() {
     })
     setBusy(false)
     if (result.ok) uifTypedRef.current = false
+    if (result.ok) savedEarningsRef.current = extra.earnings
     if (result.ok) overtimeOwnSaved.current = overtimeOwnRef.current
     if (result.ok && shReady) {
       shSavedKey.current = sundayHolidayKey(shStoredRef.current?.days ?? [])
@@ -1348,11 +1382,8 @@ export default function PayslipDetailPage() {
       overtime_pay: moneyValue(next.overtime),
       bonus_amount: moneyValue(next.bonus),
     } : current)
-    setPersonPay(current => ({
-      ...current,
-      monthly_salary: moneyValue(next.regular),
-      uif_fixed_amount: moneyValue(next.uif),
-    }))
+    // The person's salary is not changed by a payslip save (payroll v8, 30 Dec 2026). Only a UIF a person typed is kept as theirs.
+    if (uifTyped) setPersonPay(current => ({ ...current, uif_fixed_amount: moneyValue(next.uif) }))
   }
 
   function dayKey(row: PunchSessionRow): string {

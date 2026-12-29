@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest'
+import { earningsChanged, retaxForEarnings, type RetaxInput } from './retax-extras'
+import { calculateMonthlyPaye, taxTableFor } from './sars-paye'
+
+const table = taxTableFor('2026-12-31')
+const leave = { id: 'fp:leave', label: 'Leave paid out (14.92 days)', amount: 12533.7 }
+const notice = { id: 'fp:notice', label: 'Notice pay (4 weeks)', amount: 16801.28 }
+const regular = 17025.81
+const payeRegular = calculateMonthlyPaye(regular, null, null, undefined, { table })
+
+function input(over: Partial<RetaxInput>): RetaxInput {
+  return {
+    regular, overtime: 0, bonus: 0, incentive: 0, refund: 0, unpaidLeave: 0,
+    paye: payeRegular, uif: 170.26,
+    oldEarnings: [], newEarnings: [leave, notice],
+    payItems: null, table, dateOfBirth: null,
+    uifRatePercent: 1, uifCeiling: 17712, uifFixed: 0, uifExempt: false,
+    ...over,
+  }
+}
+
+describe('retaxForEarnings', () => {
+  it('taxes leave paid out like a bonus and notice pay as normal pay', () => {
+    const r = retaxForEarnings(input({}))
+    const monthly = regular + notice.amount
+    expect(r.paye).toBe(calculateMonthlyPaye(monthly, null, null, undefined, { table, bonus: leave.amount }))
+    expect(r.paye).toBeGreaterThan(payeRegular + 5000)
+    expect(r.uif).toBe(177.12)
+  })
+  it('keeps PAYE a person typed', () => {
+    const r = retaxForEarnings(input({ paye: 1234.56 }))
+    expect(r.paye).toBe(1234.56)
+  })
+  it('goes back to the plain figure when the lines are removed', () => {
+    const withLines = retaxForEarnings(input({}))
+    const r = retaxForEarnings(input({ paye: withLines.paye, uif: withLines.uif, oldEarnings: [leave, notice], newEarnings: [] }))
+    expect(r.paye).toBe(payeRegular)
+    expect(r.uif).toBe(170.26)
+  })
+  it('keeps a fixed UIF amount', () => {
+    expect(retaxForEarnings(input({ uif: 150, uifFixed: 150 })).uif).toBe(150)
+  })
+  it('spots a change in the lines', () => {
+    expect(earningsChanged([leave], [leave])).toBe(false)
+    expect(earningsChanged([leave], [{ ...leave, amount: 1 }])).toBe(true)
+    expect(earningsChanged([], [notice])).toBe(true)
+  })
+})
