@@ -36,6 +36,7 @@ const CODE_NAME = new Map(IMPORT_CODES)
 const ROLE_OPTIONS: [ColumnRole, string][] = [
   ['ignore', 'Not used'], ['id_number', 'ID / passport number'], ['tax_number', 'Income tax number'], ['employee_number', 'Employee number'],
   ['full_name', 'Full name'], ['first_name', 'First name(s)'], ['surname', 'Surname'], ['month', 'Month'], ['interim_certificate', 'Interim certificate number'],
+  ['uif_employee', 'UIF, employee part only (doubled for 4141)'],
   ...IMPORT_CODES.map(([c, n]) => [`code:${c}`, `${c} ${n}`] as [ColumnRole, string]),
 ]
 const TEMPLATE_CODES = ['3601', '3605', '3606', '3607', '3701', '3713', '3704', '4001', '4003', '4005', '4006', '4102', '4141', '4142', '4116', '4118']
@@ -131,7 +132,7 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth }: { compa
   const problems = totals.flatMap(t => t.problems.map(p => `${t.name}: ${p}`))
   const outside = totals.filter(t => t.months.some(m => !months.includes(m) || (firstKaisyncMonth && m >= firstKaisyncMonth.slice(0, 7))))
   const hasId = roles.some(r => r === 'id_number' || r === 'tax_number' || r === 'employee_number' || r === 'full_name' || r === 'first_name' || r === 'surname')
-  const hasCode = roles.some(r => r.startsWith('code:'))
+  const hasCode = roles.some(r => r.startsWith('code:') || r === 'uif_employee')
   const canSave = !!file && hasId && hasCode && totals.length > 0 && unmatched.length === 0 && problems.length === 0 && outside.length === 0 && range.from <= range.to && (!certImport || replace)
 
   async function save() {

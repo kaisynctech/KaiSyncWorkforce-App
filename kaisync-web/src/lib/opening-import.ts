@@ -11,7 +11,7 @@
 
 export type ColumnRole =
   | 'ignore' | 'employee_number' | 'id_number' | 'tax_number' | 'full_name' | 'first_name' | 'surname'
-  | 'month' | 'interim_certificate' | `code:${string}`
+  | 'month' | 'interim_certificate' | 'uif_employee' | `code:${string}`
 
 /** SARS codes HR can map a column to, with short names (2027 year of assessment). */
 export const IMPORT_CODES: readonly (readonly [string, string])[] = [
@@ -35,6 +35,8 @@ export function guessRole(header: string): ColumnRole {
   const code = h.match(/\b(3[6-9]\d\d|4[0-5]\d\d)\b/)
   if (code && CODE_SET.has(code[1])) return `code:${code[1]}`
   const has = (...w: string[]) => w.some(x => h.includes(` ${x} `))
+  // Code 4141 is employee + company UIF. A plain "UIF" column on a payroll register is usually the employee's 1% only.
+  if (has('uif')) return has('total', 'employer', 'company', 'er', 'ee er', 'both') ? 'code:4141' : 'uif_employee'
   if (has('certificate', 'cert no', 'cert number', 'irp5 number')) return 'interim_certificate'
   if (has('tax number', 'tax no', 'income tax number', 'tax ref', 'tax reference')) return 'tax_number'
   if (has('id number', 'id no', 'identity number', 'id', 'passport', 'id passport')) return 'id_number'
@@ -45,7 +47,6 @@ export function guessRole(header: string): ColumnRole {
   if (has('month', 'period', 'pay period', 'date')) return 'month'
   if (has('net pay', 'net salary', 'nett', 'net', 'gross', 'gross pay', 'total', 'total earnings', 'total deductions', 'cost to company', 'ctc')) return 'ignore'
   if (has('paye', 'income tax', 'tax')) return 'code:4102'
-  if (has('uif')) return 'code:4141'
   if (has('sdl', 'skills levy')) return 'code:4142'
   if (has('eti', 'employment tax incentive')) return 'code:4118'
   if (has('medical tax credit', 'tax credit')) return 'code:4116'
@@ -156,12 +157,13 @@ export function readRows(rows: unknown[][], headerRow: number, roles: ColumnRole
     const isTotal = (v: string) => /^(total|totals|grand total|sub ?total)\b/i.test(v.trim())
     if (!row.idNumber && !row.taxNumber && (isTotal(sourceName) || isTotal(row.employeeNumber) || isTotal(String(r[0] ?? '')))) continue
     roles.forEach((role, j) => {
-      if (!role.startsWith('code:')) return
-      const code = role.slice(5)
+      if (!role.startsWith('code:') && role !== 'uif_employee') return
+      const code = role === 'uif_employee' ? '4141' : role.slice(5)
       const a = parseAmount(r[j])
       if (a === null) row.problems.push(`${code}: "${String(r[j])}" is not an amount`)
       else if (a < 0) row.problems.push(`${code}: negative amount ${a}`)
-      else if (a > 0) row.amounts[code] = Math.round(((row.amounts[code] ?? 0) + a) * 100) / 100
+      // The company pays the same UIF as the employee (1% each), so 4141 is twice the employee's part.
+      else if (a > 0) row.amounts[code] = Math.round(((row.amounts[code] ?? 0) + (role === 'uif_employee' ? a * 2 : a)) * 100) / 100
     })
     if (roles.includes('month') && !row.month && String(get('month') ?? '').trim()) row.problems.push(`Month "${String(get('month'))}" not understood`)
     if (row.certificate && !/^[A-Z0-9]{30}$/.test(row.certificate)) row.problems.push('Interim certificate number must be 30 letters / digits')

@@ -21,7 +21,7 @@ describe('column guesses', () => {
   it.each([
     ['Emp No', 'employee_number'], ['ID Number', 'id_number'], ['Income Tax Number', 'tax_number'], ['Employee Name', 'full_name'],
     ['Surname', 'surname'], ['First Names', 'first_name'], ['Period', 'month'], ['Basic Salary', 'code:3601'], ['Overtime', 'code:3607'],
-    ['PAYE', 'code:4102'], ['UIF', 'code:4141'], ['SDL', 'code:4142'], ['Medical Aid', 'code:4005'], ['Pension Fund', 'code:4001'],
+    ['PAYE', 'code:4102'], ['UIF', 'uif_employee'], ['UIF Total', 'code:4141'], ['UIF (employer + employee)', 'code:4141'], ['4141 UIF', 'code:4141'], ['SDL', 'code:4142'], ['Medical Aid', 'code:4005'], ['Pension Fund', 'code:4001'],
     ['Provident Fund', 'code:4003'], ['Annual Bonus', 'code:3605'], ['Cell Allowance', 'code:3713'], ['Net Pay', 'ignore'],
     ['Gross Pay', 'ignore'], ['3601 Income', 'code:3601'], ['4102', 'code:4102'], ['IRP5 Certificate Number', 'interim_certificate'],
   ])('%s → %s', (h, want) => expect(guessRole(h)).toBe(want))
@@ -50,9 +50,9 @@ describe('a monthly payroll register from another payroll', () => {
   const rows = readRows(sheet, header, roles)
   it('finds the header and reads every person line, skipping the totals line', () => {
     expect(header).toBe(3)
-    expect(roles).toEqual(['employee_number', 'full_name', 'id_number', 'month', 'code:3601', 'code:3607', 'code:4102', 'code:4141', 'ignore'])
+    expect(roles).toEqual(['employee_number', 'full_name', 'id_number', 'month', 'code:3601', 'code:3607', 'code:4102', 'uif_employee', 'ignore'])
     expect(rows.map(r => r.sourceName)).toEqual(['Anna Magaya', 'Anna Magaya', 'Thabo Nkosi', 'John Smith', 'Someone Gone'])
-    expect(rows[0].amounts).toEqual({ 3601: 15000, 3607: 658.2, 4102: 1299.07, 4141: 300 })
+    expect(rows[0].amounts).toEqual({ 3601: 15000, 3607: 658.2, 4102: 1299.07, 4141: 600 })
     expect(rows[4].problems).toEqual(['3607: "abc" is not an amount'])
   })
   it('matches by ID (spaces ignored), name; never guesses between two John Smiths; leaves unknown people unmatched', () => {
@@ -64,11 +64,11 @@ describe('a monthly payroll register from another payroll', () => {
     const totals = totalsPerPerson(rows, picks)
     expect(totals).toHaveLength(2)
     const anna = totals.find(t => t.employeeId === 'p1')!
-    expect(anna.amounts).toEqual({ 3601: 30000, 3607: 658.2, 4102: 2598.14, 4141: 600 })
+    expect(anna.amounts).toEqual({ 3601: 30000, 3607: 658.2, 4102: 2598.14, 4141: 1200 })
     expect(anna.months).toEqual(['2026-03', '2026-04'])
     const payload = certificatesPayload(totals, { from: '2026-03', to: '2026-09' })
-    expect(payload.find(p => p.employee_id === 'p1')).toMatchObject({ period_from: '2026-03-01', period_to: '2026-04-30', matched_by: 'id_number', codes: { 3601: '30000.00', 3607: '658.20', 4102: '2598.14', 4141: '600.00' } })
-    expect(payload.find(p => p.employee_id === 'p2')).toMatchObject({ period_from: '2026-03-01', period_to: '2026-03-31', codes: { 3601: '9000.00', 4141: '180.00' } })
+    expect(payload.find(p => p.employee_id === 'p1')).toMatchObject({ period_from: '2026-03-01', period_to: '2026-04-30', matched_by: 'id_number', codes: { 3601: '30000.00', 3607: '658.20', 4102: '2598.14', 4141: '1200.00' } })
+    expect(payload.find(p => p.employee_id === 'p2')).toMatchObject({ period_from: '2026-03-01', period_to: '2026-03-31', codes: { 3601: '9000.00', 4141: '360.00' } })
   })
   it('a file without months uses the chosen months; a manual pick works for the unmatched John Smith', () => {
     const noMonth = roles.map(r => (r === 'month' ? 'ignore' : r)) as ColumnRole[]
