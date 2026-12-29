@@ -159,8 +159,10 @@ export function yearChecks(o: {
     const paye = c['4102'] ?? 0
     const contractor = ['contractor', 'subcontractor'].includes(String(p?.worker_type ?? '').toLowerCase())
     if (contractor && !paye) continue
+    // No pay and no tax this year: no certificate is needed.
+    if (incomeTotal(c) <= 0 && !paye) continue
     if (!p) problems.push({ level: 'bad', text: 'Not in KaiSync any more (deleted?): the IRP5 needs their details' })
-    if (incomeTotal(c) <= 0) problems.push({ level: 'warn', text: 'No income this tax year' })
+    if (incomeTotal(c) <= 0) problems.push({ level: 'bad', text: 'PAYE but no income on the certificate' })
     if (p) {
       const tax = String(p.tax_number ?? '').replace(/\D/g, '')
       if (!tax) problems.push({ level: paye > 0 ? 'bad' : 'warn', text: paye > 0 ? 'No income tax number (required: PAYE was deducted)' : 'No income tax number' })

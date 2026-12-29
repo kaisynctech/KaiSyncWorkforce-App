@@ -90,4 +90,8 @@ describe('yearChecks', () => {
     expect(r.people.map(p => p.id)).toEqual(['p2'])
     expect(r.people[0].problems.map(p => p.text).join(' ')).toMatch(/not a valid SA ID number/)
   })
+  it('people with no pay and no tax get no certificate', () => {
+    const r = yearChecks({ ...base, slips: [slip({ gross_pay: 0, earnings_breakdown: [{ label: 'Base salary', amount: 0 }] })], opening: { people: [], amounts: [], emp201: [] } })
+    expect(r.people).toEqual([])
+  })
 })
