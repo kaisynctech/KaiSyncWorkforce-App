@@ -123,7 +123,7 @@ export function buildEasyFile(o: {
   for (const t of addressIssues(workAddr, 'Company address')) bad(company, t)
   const etiEmployer = !NO_ETI_SIC7.has(s(D.sic7))
   if (o.mode === 'LIVE' && o.today <= yearEnd) bad(company, `A LIVE file is for after the tax year ends (${yearEnd}). Use TEST until then.`)
-  if (o.missing.length) (o.mode === 'LIVE' ? problems : notes).push({ who: company, text: `No issued certificate yet for: ${o.missing.join(', ')}` })
+  if (o.missing.length) (o.mode === 'LIVE' ? problems : notes).push({ who: company, text: `No issued certificate yet for ${o.missing.length === 1 ? '' : `${o.missing.length} people: `}${o.missing.slice(0, 8).join(', ')}${o.missing.length > 8 ? ` and ${o.missing.length - 8} more` : ''}` })
 
   const employerPairs: Pair[] = [
     q('2010', tradingName), q('2015', o.mode), n('2020', paye),

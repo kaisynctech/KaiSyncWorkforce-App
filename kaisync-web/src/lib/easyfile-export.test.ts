@@ -118,8 +118,9 @@ describe('buildEasyFile', () => {
     expect(texts({ ...base, employer: { ...employer, details: { ...employer.details, contact_phone: '12345' } } })[0]).toMatch(/contact phone/)
     expect(texts({ ...base, certificates: [{ ...andile, codes: { ...andile.codes, '4118': 1500 } }] })[0]).toMatch(/ETI/)
     expect(texts({ ...base, mode: 'LIVE' })[0]).toMatch(/LIVE file is for after/)
-    expect(texts({ ...base, today: '2027-03-10', mode: 'LIVE', missing: ['Sipho Dube'] })).toEqual(['Company: No issued certificate yet for: Sipho Dube'])
-    expect(buildEasyFile({ ...base, missing: ['Sipho Dube'] }).notes.map(n => n.text)).toContain('No issued certificate yet for: Sipho Dube')
+    expect(texts({ ...base, today: '2027-03-10', mode: 'LIVE', missing: ['Sipho Dube'] })).toEqual(['Company: No issued certificate yet for Sipho Dube'])
+    expect(buildEasyFile({ ...base, missing: ['Sipho Dube'] }).notes.map(n => n.text)).toContain('No issued certificate yet for Sipho Dube')
+    expect(buildEasyFile({ ...base, missing: 'ABCDEFGHIJ'.split('') }).notes.map(n => n.text)).toContain('No issued certificate yet for 10 people: A, B, C, D, E, F, G, H and 2 more')
     const twin = { ...andile, employee_id: 'e9', certificate_number: '723076789120270200000000000009' }
     expect(texts({ ...base, certificates: [andile, twin] })).toContain('Andile Cele: Employee number IV-0021 is used by another person in this file')
     const noStreet = { ...andile, person: { ...andile.person, address: { ...(andile.person.address as object), street: '' } } }
