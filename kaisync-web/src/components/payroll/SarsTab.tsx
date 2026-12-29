@@ -13,6 +13,7 @@ import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { loadPayrollSettings } from '@/lib/payroll-settings'
 import { SarsCodesCard } from '@/components/payroll/SarsCodesCard'
 import { BeforeKaisync } from '@/components/payroll/BeforeKaisync'
+import { SarsChecks } from '@/components/payroll/SarsChecks'
 import { companyLetterhead } from '@/lib/letterhead'
 import { buildEmp201Pdf } from '@/lib/sars-pdf'
 import {
@@ -392,6 +393,7 @@ export function SarsTab() {
 
       {companyId && <SarsCodesCard companyId={companyId} taxYear={taxYear} onSaved={() => void load()} />}
       {companyId && !loading && <BeforeKaisync companyId={companyId} taxYear={taxYear} firstKaisyncMonth={firstMonth ?? null} payeReference={prefs.paye} />}
+      {companyId && !loading && <SarsChecks companyId={companyId} taxYear={taxYear} />}
 
       <section className="card px-3 py-2.5">
         <p className="section-label mb-1">IRP5 / IT3(a) and EMP501</p>
