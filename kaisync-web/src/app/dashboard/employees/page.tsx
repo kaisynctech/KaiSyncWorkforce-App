@@ -300,6 +300,18 @@ function EmployeesPageInner() {
   const [pendingNameCol, setPendingNameCol] = useState('')
   const [pendingEmailCol, setPendingEmailCol] = useState('')
 
+  // People with a last day who are still active (leaving soon, or last day passed): shown above the list.
+  const [leaving, setLeaving] = useState<{ id: string; name: string; surname: string; termination_date: string }[]>([])
+  useEffect(() => {
+    if (!companyId) return
+    void createClient().from('employees').select('id, name, surname, termination_date').eq('company_id', companyId).eq('is_active', true).not('termination_date', 'is', null).order('termination_date')
+      .then(({ data }) => setLeaving(((data ?? []) as { id: string; name: string; surname: string; termination_date: string }[])))
+  }, [companyId])
+  const leavingShown = scopedIds ? leaving.filter(l => scopedIds.has(l.id)) : leaving
+  const leavingById = new Map(leavingShown.map(l => [l.id, l.termination_date]))
+  const leaveDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })
+  const todayLocal = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+
   // ── Init & lazy loading ───────────────────────────────────────────────────
   useEffect(() => { init() }, [])
 
@@ -816,6 +828,20 @@ function EmployeesPageInner() {
       {/* ════════════════════════════════════════════════════════════════════ */}
       {tab === 'employees' && (
         <>
+          {leavingShown.length > 0 && (
+            <div className="mb-3 border-l-2 border-l-primary pl-3 text-[12.5px] space-y-0.5">
+              {leavingShown.filter(l => l.termination_date <= todayLocal).length > 0 && (
+                <p className="text-[#991B1B]">Last day has passed, still active (open the profile › Employment › Deactivate now):{' '}
+                  {leavingShown.filter(l => l.termination_date <= todayLocal).map((l, i) => <span key={l.id}>{i > 0 && ', '}<Link className="underline" href={`/dashboard/employees/${l.id}`}>{l.name} {l.surname}</Link> ({leaveDay(l.termination_date)})</span>)}
+                </p>
+              )}
+              {leavingShown.filter(l => l.termination_date > todayLocal).length > 0 && (
+                <p className="text-[#92400E]">Leaving soon:{' '}
+                  {leavingShown.filter(l => l.termination_date > todayLocal).map((l, i) => <span key={l.id}>{i > 0 && ', '}<Link className="underline" href={`/dashboard/employees/${l.id}`}>{l.name} {l.surname}</Link> ({leaveDay(l.termination_date)})</span>)}
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             <div className="flex items-center gap-1.5 h-8 px-2 bg-surface border border-border rounded-sm flex-1 min-w-[180px]">
               <span className="material-icons text-text-disabled text-[16px]">search</span>
@@ -986,7 +1012,7 @@ function EmployeesPageInner() {
                                 <span className={`w-1.5 h-1.5 rounded-full ${
                                   emp.is_active ? 'bg-success' : 'bg-text-disabled'
                                 }`} />
-                                {emp.is_active ? 'Active' : 'Inactive'}
+                                {emp.is_active ? (leavingById.has(emp.id) ? `Active · leaves ${leaveDay(leavingById.get(emp.id)!)}` : 'Active') : 'Inactive'}
                               </span>
                             </td>
                             <td className={`${MONEY_TD} text-center`}>

@@ -55,12 +55,11 @@ export function SarsDetailsPersonCard({ employeeId, onSaved, title = true }: { e
 
   async function save() {
     if (!form) return
-    if (form.termination_date && row?.employment_date && form.termination_date < row.employment_date) { setMsg({ ok: false, text: 'The leaving date is before the start date.' }); return }
     setBusy(true); setMsg(null)
     const clean = (v: string) => v.trim() || null
     const { error } = await createClient().from('employees').update({
       id_type: clean(form.id_type), id_number: clean(form.id_number.replace(/\s+/g, '')), passport_country: form.id_type === 'passport' ? clean(form.passport_country) : null,
-      tax_number: clean(form.tax_number.replace(/\D/g, '')), date_of_birth: clean(form.date_of_birth), termination_date: clean(form.termination_date),
+      tax_number: clean(form.tax_number.replace(/\D/g, '')), date_of_birth: clean(form.date_of_birth),
       res_unit: clean(form.res_unit), res_complex: clean(form.res_complex), res_street_number: clean(form.res_street_number), res_street: clean(form.res_street),
       res_suburb: clean(form.res_suburb), res_city: clean(form.res_city), res_postal_code: clean(form.res_postal_code), res_country: clean(form.res_country) ?? 'ZA',
     } as never).eq('id', employeeId)
@@ -102,7 +101,7 @@ export function SarsDetailsPersonCard({ employeeId, onSaved, title = true }: { e
           {tax && !validTaxNumber(tax) && <span className="text-[11px] text-[#92400E]">Does not pass the SARS check: please check it.</span>}
         </label>
         <label><span className={lab}>Left on (last day, if they left)</span>
-          <input aria-label="Left on" type="date" className={inp} value={form.termination_date} min={row.employment_date ?? undefined} onChange={e => set('termination_date', e.target.value)} />
+          <span className="text-[12.5px]">{form.termination_date ? new Date(`${form.termination_date}T00:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'} <span className="text-[11px] text-text-secondary">(change it under Employment: End employment)</span></span>
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2 mt-2">

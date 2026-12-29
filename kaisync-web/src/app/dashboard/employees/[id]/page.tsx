@@ -21,6 +21,7 @@ import { companyLetterhead } from '@/lib/letterhead'
 import type { Employee, LeaveRequest, TimePunch } from '@/types/database'
 import { SarsDetailsPersonCard } from '@/components/employees/SarsDetailsPersonCard'
 import { SalaryHistoryCard } from '@/components/employees/SalaryHistoryCard'
+import { EmploymentCard } from '@/components/employees/EmploymentCard'
 
 type PairSession = {
   punchIn: string
@@ -593,6 +594,7 @@ export default function EmployeeDetailPage() {
               </div>
             </div>
 
+            <EmploymentCard employeeId={employee.id} onChanged={() => void loadEmployee()} />
             <SalaryHistoryCard employeeId={employee.id} refreshKey={Number(employee.monthly_salary ?? 0) + Number(employee.hourly_rate ?? 0) + Number(employee.daily_rate ?? 0)} />
           </>
         )}

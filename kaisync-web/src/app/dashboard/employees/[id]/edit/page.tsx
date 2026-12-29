@@ -54,7 +54,7 @@ export default function EditEmployeePage({
   const [managers, setManagers] = useState<Pick<Employee, 'id' | 'name' | 'surname'>[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [archiving, setArchiving] = useState(false)
+  const [archiving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [initialActive, setInitialActive] = useState(true)
@@ -381,26 +381,6 @@ export default function EditEmployeePage({
     setInviteMsg(result.ok ? 'Invite sent.' : result.message)
   }
 
-  async function handleToggleActive() {
-    if (!companyId) return
-    const next = !isActive
-    const label = next ? 'reactivate' : 'deactivate'
-    if (!confirm(`This will ${label} the employee. Continue?`)) return
-    setArchiving(true)
-    setError(null)
-    const supabase = createClient()
-    const result = await setEmployeeActive(supabase, {
-      companyId,
-      employeeId: id,
-      isActive: next,
-    })
-    setArchiving(false)
-    if (!result.ok) { setError(result.message); return }
-    setIsActive(next)
-    setInitialActive(next)
-    if (!next) router.push('/dashboard/employees')
-  }
-
   async function handleDelete() {
     if (!companyId) return
     const confirmed = confirm(
@@ -469,7 +449,6 @@ export default function EditEmployeePage({
             <span className={cn('text-[13px] font-medium', isActive ? 'text-text-primary' : 'text-text-secondary')}>
               {isActive ? 'Active' : 'Inactive'}
             </span>
-            <Toggle checked={isActive} onChange={setIsActive} label="Active" />
           </div>
         </div>
 
@@ -480,17 +459,7 @@ export default function EditEmployeePage({
           <button type="button" onClick={handleSendInvite} disabled={deleting} className="btn-secondary">
             Send Invite
           </button>
-          <button
-            type="button"
-            onClick={handleToggleActive}
-            disabled={archiving || deleting}
-            className={cn(
-              'btn-primary',
-              isActive ? '!bg-warning hover:!opacity-90' : '!bg-success hover:!opacity-90',
-            )}
-          >
-            {archiving ? '…' : isActive ? 'Archive' : 'Reactivate'}
-          </button>
+          <span className="text-[12px] text-text-secondary">To end employment or reactivate: Overview › Employment.</span>
           <button type="button" onClick={handleDelete} disabled={deleting || archiving} className="btn-danger">
             {deleting ? '…' : 'Delete'}
           </button>
