@@ -147,6 +147,9 @@ export function readRows(rows: unknown[][], headerRow: number, roles: ColumnRole
   for (let i = headerRow + 1; i < rows.length; i++) {
     const r = rows[i] ?? []
     if (!r.some(c => String(c ?? '').trim())) continue
+    // A header repeated on the next page (PDF, some Excel exports) is not a person.
+    const headerCells = (rows[headerRow] ?? []).map(c => String(c ?? '').trim().toLowerCase())
+    if (r.length && r.every((c, j) => String(c ?? '').trim().toLowerCase() === (headerCells[j] ?? ''))) continue
     const get = (role: ColumnRole) => { const j = roles.indexOf(role); return j >= 0 ? r[j] : '' }
     const first = String(get('first_name') ?? '').trim(), last = String(get('surname') ?? '').trim()
     const full = String(get('full_name') ?? '').trim()
@@ -174,6 +177,8 @@ export function readRows(rows: unknown[][], headerRow: number, roles: ColumnRole
     if (roles.includes('month') && !row.month && String(get('month') ?? '').trim()) row.problems.push(`Month "${String(get('month'))}" not understood`)
     if (row.certificate && !/^[A-Z0-9]{30}$/.test(row.certificate)) row.problems.push('Interim certificate number must be 30 letters / digits')
     if (!sourceName && !row.idNumber && !row.taxNumber && !row.employeeNumber) continue
+    // Nothing to import on this row (blank template row, page number, heading).
+    if (!Object.keys(row.amounts).length && !row.problems.length) continue
     out.push(row)
   }
   return out

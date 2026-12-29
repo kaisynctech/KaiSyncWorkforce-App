@@ -16,6 +16,8 @@ export type EasyFile = {
   rows: ImportRow[]
   problems: string[] // stop the import
   notes: string[] // shown, do not stop the import
+  /** What kind of file, for the summary line. */
+  label?: string
 }
 
 /** Totals and reason codes that SARS works out or that are not amounts: not stored, KaiSync recalculates them. */

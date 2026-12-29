@@ -3,7 +3,8 @@
 /**
  * Payroll › SARS › Before KaiSync (29 Dec 2026): bring in a previous payroll's figures for the months before KaiSync
  * so the IRP5 / IT3(a) and EMP501 cover the whole tax year. Any company, any payroll: Excel or CSV in any layout
- * (HR matches the columns), the KaiSync template, or the SARS e@syFile file from the old payroll (read automatically).
+ * (HR matches the columns), the KaiSync template, the SARS e@syFile file from the old payroll (read automatically), or a
+ * PDF: IRP5 / IT3(a) certificates or a payroll register table (suggested figures; HR must confirm them).
  * A second file can be added to the saved import (e.g. SARS interim file for Mar – Aug plus Excel for Sep – Oct).
  * Nothing is saved until HR has checked the review table.
  */
@@ -11,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { createClient } from '@/lib/supabase/client'
 import { looksLikeEasyFile, parseEasyFile, type EasyFile } from '@/lib/easyfile-import'
+import { looksLikeCertificates, pdfLines, pdfToGrid, readCertificates, readPdf } from '@/lib/pdf-import'
 import {
   certificatesPayload, findHeaderRow, mergeWithSaved, guessRole, IMPORT_CODES, matchRow, parseAmount, readRows, taxYearMonthList, totalsPerPerson,
   type ColumnRole, type ImportRow, type KaisyncPerson, type MatchedBy, type OpeningPayload,
@@ -55,7 +57,8 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth, payeRefer
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   // File import state
-  const [file, setFile] = useState<{ name: string; source: 'excel' | 'csv' | 'easyfile'; rows: unknown[][]; easy?: EasyFile } | null>(null)
+  const [file, setFile] = useState<{ name: string; source: 'excel' | 'csv' | 'easyfile' | 'pdf'; rows: unknown[][]; easy?: EasyFile } | null>(null)
+  const [pdfChecked, setPdfChecked] = useState(false)
   const [headerRow, setHeaderRow] = useState(0)
   const [roles, setRoles] = useState<ColumnRole[]>([])
   const [range, setRange] = useState<{ from: string; to: string }>({ from: '', to: '' })
@@ -102,9 +105,21 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth, payeRefer
   }
 
   async function onFile(f: File | null) {
-    setMsg(null); setManual({}); setMode('')
+    setMsg(null); setManual({}); setMode(''); setPdfChecked(false)
     if (!f) { setFile(null); return }
     try {
+      if (/\.pdf$/i.test(f.name)) {
+        const pages = await readPdf(await f.arrayBuffer())
+        if (!pages.some(p => p.items.some(i => i.str.trim()))) { setMsg({ ok: false, text: 'This PDF has no text in it (it is probably a scan), so it cannot be read. Ask the old payroll for an Excel, CSV or e@syFile export, or type the figures into the KaiSync template.' }); return }
+        const lines = pdfLines(pages)
+        if (looksLikeCertificates(lines)) { setFile({ name: f.name, source: 'pdf', rows: [], easy: readCertificates(lines, taxYear) }); return }
+        const grid = pdfToGrid(lines)
+        const h = findHeaderRow(grid)
+        setFile({ name: f.name, source: 'pdf', rows: grid })
+        setHeaderRow(h)
+        setRoles((grid[h] ?? []).map(c => guessRole(String(c ?? ''))))
+        return
+      }
       if (/\.(csv|txt)$/i.test(f.name)) {
         const text = await f.text()
         if (looksLikeEasyFile(text)) { setFile({ name: f.name, source: 'easyfile', rows: [], easy: parseEasyFile(text, taxYear) }); return }
@@ -120,7 +135,7 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth, payeRefer
       setHeaderRow(h)
       setRoles((rows[h] ?? []).map(c => guessRole(String(c ?? ''))))
     } catch {
-      setMsg({ ok: false, text: 'This file could not be read. Save it as Excel (.xlsx) or CSV and try again.' })
+      setMsg({ ok: false, text: 'This file could not be read. Save it as Excel (.xlsx), CSV or PDF and try again.' })
     }
   }
 
@@ -143,7 +158,7 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth, payeRefer
   const easy = file?.easy ?? null
   const companyRef = payeReference.replace(/\D/g, '')
   const fileProblems = easy ? [...easy.problems, ...(easy.payeReference && companyRef && easy.payeReference !== companyRef ? [`This file is for PAYE reference ${easy.payeReference}, but this company's PAYE reference is ${companyRef}. Check that it is the right company's file.`] : [])] : []
-  const fileNotes = easy ? [...easy.notes, ...(!companyRef ? ['Your PAYE reference is not in Payroll settings yet, so KaiSync could not check that this is your company\'s file.'] : []), ...totals.flatMap(t => t.notes.map(n => `${t.name}: ${n}`))] : []
+  const fileNotes = easy ? [...easy.notes, ...(!companyRef ? ['Your PAYE reference is not in Payroll settings yet, so KaiSync could not check that this is your company\'s file.'] : []), ...(companyRef && !easy.payeReference ? ['No PAYE reference found in the file, so KaiSync could not check that this is your company\'s file.'] : []), ...totals.flatMap(t => t.notes.map(n => `${t.name}: ${n}`))] : []
   const newPayload = useMemo(() => certificatesPayload(totals, range), [totals, range])
   const savedPayload: OpeningPayload[] = useMemo(() => saved.people.map(p => ({
     employee_id: p.employee_id, period_from: p.period_from, period_to: p.period_to, interim_certificate: p.interim_certificate, source_name: p.source_name, matched_by: p.matched_by as MatchedBy,
@@ -153,7 +168,7 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth, payeRefer
   const hasId = easy !== null || roles.some(r => r === 'id_number' || r === 'tax_number' || r === 'employee_number' || r === 'full_name' || r === 'first_name' || r === 'surname')
   const hasCode = easy !== null || roles.some(r => r.startsWith('code:') || r === 'uif_employee')
   const mergeProblems = mode === 'add' ? [...merged.overlaps.map(id => `${personName(id)}: some months are already in the saved import, they would be counted twice.`), ...merged.certificateClash.map(id => `${personName(id)}: a different interim certificate number than the saved one.`)] : []
-  const canSave = !!file && hasId && hasCode && totals.length > 0 && unmatched.length === 0 && problems.length === 0 && fileProblems.length === 0 && mergeProblems.length === 0 && outside.length === 0 && range.from <= range.to && (!certImport || mode !== '')
+  const canSave = !!file && hasId && hasCode && totals.length > 0 && unmatched.length === 0 && problems.length === 0 && fileProblems.length === 0 && mergeProblems.length === 0 && outside.length === 0 && range.from <= range.to && (!certImport || mode !== '') && (file?.source !== 'pdf' || pdfChecked)
 
   async function save() {
     if (!file || !canSave) return
@@ -254,8 +269,8 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth, payeRefer
       <div className="flex flex-wrap items-center gap-2 my-2">
         <button type="button" onClick={downloadTemplate} className="h-8 px-3 rounded-md border border-border text-[12.5px]">Download KaiSync template</button>
         <label className="h-8 px-3 rounded-md bg-primary text-white text-[12.5px] inline-flex items-center cursor-pointer">
-          {certImport ? 'Import another file' : 'Import a file'} (Excel, CSV or SARS e@syFile)
-          <input type="file" accept=".xlsx,.xls,.csv,.txt" className="hidden" onChange={e => { void onFile(e.target.files?.[0] ?? null); e.target.value = '' }} />
+          {certImport ? 'Import another file' : 'Import a file'} (Excel, CSV, PDF or SARS e@syFile)
+          <input type="file" accept=".xlsx,.xls,.csv,.txt,.pdf" className="hidden" onChange={e => { void onFile(e.target.files?.[0] ?? null); e.target.value = '' }} />
         </label>
         <span className="text-[11.5px] text-text-secondary">Any payroll report (one row per person, or per person per month), or the e@syFile file your old payroll made for the interim EMP501.</span>
       </div>
@@ -263,7 +278,7 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth, payeRefer
       {file && (
         <div className="border border-divider rounded-md p-2 mb-2">
           {easy ? (
-            <p className="text-[12.5px] mb-1"><b>{file.name}</b> · SARS e@syFile file · {easy.employer || 'employer not named'} · PAYE ref {easy.payeReference || '—'} · tax year {easy.transactionYear ?? '—'}{easy.period ? ` · period to ${monthName(easy.period)}` : ''} · {easy.rows.length} certificate{easy.rows.length === 1 ? '' : 's'}{easy.software ? ` · made by ${easy.software}` : ''}</p>
+            <p className="text-[12.5px] mb-1"><b>{file.name}</b> · {[easy.label ?? 'SARS e@syFile file', easy.employer, easy.payeReference ? `PAYE ref ${easy.payeReference}` : '', easy.transactionYear ? `tax year ${easy.transactionYear}` : '', easy.period ? `period to ${monthName(easy.period)}` : '', `${easy.rows.length} certificate${easy.rows.length === 1 ? '' : 's'}`, easy.software ? `made by ${easy.software}` : ''].filter(Boolean).join(' · ')}</p>
           ) : (<>
           <p className="text-[12.5px] mb-1"><b>{file.name}</b> · header on row {headerRow + 1} ·{' '}
             <select aria-label="Header row" className={inp} value={headerRow} onChange={e => { const h = Number(e.target.value); setHeaderRow(h); setRoles((file.rows[h] ?? []).map(c => guessRole(String(c ?? '')))) }}>
@@ -345,6 +360,12 @@ export function BeforeKaisync({ companyId, taxYear, firstKaisyncMonth, payeRefer
                 </tbody>
               </table>
             </div>
+          )}
+          {file.source === 'pdf' && totals.length > 0 && (
+            <label className="text-[12px] flex items-start gap-1.5 mt-2 text-[#92400E]">
+              <input type="checkbox" className="mt-0.5" checked={pdfChecked} onChange={e => setPdfChecked(e.target.checked)} />
+              <span>I have checked every person and amount above against the PDF. KaiSync reads PDFs as well as it can, but a PDF can be read wrongly.</span>
+            </label>
           )}
           <div className="flex flex-wrap items-center gap-3 mt-2">
             {certImport && (
