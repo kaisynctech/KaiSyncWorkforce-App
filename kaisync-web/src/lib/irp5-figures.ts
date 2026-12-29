@@ -88,6 +88,9 @@ export function slipFigures(slip: Irp5Slip, codes: SarsCodeSettings): SlipFigure
     if (SALARY.test(l.label)) { add('3601', l.amount); continue }
     if (/^overtime$/i.test(l.label)) { const s = Math.min(Math.max(sh, 0), l.amount); add('3601', s); add('3607', l.amount - s); continue }
     if (/^bonus$/i.test(l.label)) { add('3605', l.amount); continue }
+    // Final pay (30 Dec 2026): leave paid out is an annual payment (3605); notice pay is normal income (3601).
+    if (/^leave paid out\b/i.test(l.label)) { add('3605', l.amount); continue }
+    if (/^notice pay\b/i.test(l.label)) { add('3601', l.amount); continue }
     if (/^incentive pay$/i.test(l.label)) { add(codes.incentive, l.amount); continue }
     if (/^refund$/i.test(l.label)) { add(codes.refund, l.amount); continue }
     if (/^commission\b/i.test(l.label)) { add('3606', l.amount); continue }

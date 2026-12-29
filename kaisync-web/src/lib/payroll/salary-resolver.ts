@@ -10,7 +10,12 @@ export type SalaryHistoryEntry = {
   hourly_rate: number
   daily_rate: number
   created_at?: string | null
+  /** 'baseline' = the pay when salary history started (29 Dec 2026): older than every recorded change, whatever its date. */
+  kind?: string | null
 }
+
+/** A baseline row counts as the oldest entry, so a change back-dated to before the day history started wins. */
+const effectiveOf = (h: SalaryHistoryEntry): ISODate => (h.kind === 'baseline' ? '0001-01-01' : h.effective_date)
 
 export function resolveAsOf(
   currentMonthly: number,
@@ -24,9 +29,10 @@ export function resolveAsOf(
   }
 
   const applicable = history
-    .filter(h => h.effective_date <= asOfDate)
+    .filter(h => effectiveOf(h) <= asOfDate)
     .sort((a, b) => {
-      if (a.effective_date !== b.effective_date) return a.effective_date < b.effective_date ? 1 : -1
+      const ea = effectiveOf(a), eb = effectiveOf(b)
+      if (ea !== eb) return ea < eb ? 1 : -1
       const aCreated = a.created_at ?? ''
       const bCreated = b.created_at ?? ''
       if (aCreated === bCreated) return 0

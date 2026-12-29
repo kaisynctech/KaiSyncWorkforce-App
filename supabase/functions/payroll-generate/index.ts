@@ -30,6 +30,7 @@ import type { AbsenceSnapshot } from '../_shared/payroll/calculator.ts'
 import { calendarMonthBounds } from '../_shared/payroll/period.ts'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } from '../_shared/payroll/sars-paye.ts'
 import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/payroll/slip-tax.ts'
+import { annualPayments, onPayrollForMonth } from '../_shared/payroll/final-pay.ts'
 import { sundayHolidaySettingsFrom, type SundayHolidayCompanySettings, type SundayHolidayOverride, type SundayHolidayStored } from '../_shared/payroll/sunday-holiday.ts'
 import {
   DEFAULT_PAY_ITEM_RATES, buildPayItems, commissionItem, isPayItemLine, mergePayItemLines, oneOffItem, parsePayItems, payeBaseWith, uifBaseWith, withTotals,
@@ -331,8 +332,11 @@ function payeFromCurrentTables(
     medicalAidMonthly: emp?.medical_aid_deduction ?? 0,
     medicalAidDependants: emp?.medical_aid_dependants ?? 0,
   }
-  // SARS figures for the payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026).
-  const bonus = Math.min(typed.bonus, payeBase)
+  // SARS figures for the payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026), and so is leave
+  // paid out when someone leaves (30 Dec 2026, SARS code 3605).
+  const annual = annualPayments(typed.bonus, extraEarnings)
+  const annualSaved = annualPayments(typed.bonus, typed.saved.extraEarnings ?? [])
+  const bonus = Math.min(annual, payeBase)
   const sarsPaye = calculateMonthlyPaye(payeBase - bonus, dateOfBirth, null, allowances, { table, bonus })
   // Automatic PAYE figures (old flat 18%, the plain tables without pension/medical aid that the
   // payslip page filled in before W5, or the bonus taxed as monthly pay before 10 Dec 2026) are
@@ -340,16 +344,16 @@ function payeFromCurrentTables(
   const plainTables = calculateMonthlyPaye(gross, dateOfBirth, null, undefined, { table })
   const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, allowances, { table })
   // Figures worked out on gross before 23 Dec 2026 (unpaid leave not taken off) are automatic too.
-  const sarsOnGross = calculateMonthlyPaye(gross - Math.min(typed.bonus, gross), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, gross) })
+  const sarsOnGross = calculateMonthlyPaye(gross - Math.min(annual, gross), dateOfBirth, null, allowances, { table, bonus: Math.min(annual, gross) })
   // And figures worked out on the pay before the unpaid leave line followed a leave change.
   const prevTaxable = taxablePay(gross, typed.unpaidLeave)
-  const sarsOnPrevious = calculateMonthlyPaye(prevTaxable - Math.min(typed.bonus, prevTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, prevTaxable) })
+  const sarsOnPrevious = calculateMonthlyPaye(prevTaxable - Math.min(annual, prevTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(annual, prevTaxable) })
   // And the PAYE the saved lines had before overtime / Sunday and public holiday pay changed here (23 Dec 2026).
   const savedTaxable = taxablePay(typed.gross, typed.unpaidLeave)
-  const sarsOnSaved = calculateMonthlyPaye(savedTaxable - Math.min(typed.bonus, savedTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, savedTaxable) })
+  const sarsOnSaved = calculateMonthlyPaye(savedTaxable - Math.min(annualSaved, savedTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(annualSaved, savedTaxable) })
   // And the PAYE the saved lines had with the pay items they were made with (23 Dec 2026).
   const savedPayeBase = payeBaseWith(savedTaxable, opts?.previousPayItems ?? null)
-  const sarsOnSavedItems = calculateMonthlyPaye(savedPayeBase - Math.min(typed.bonus, savedPayeBase), dateOfBirth, null, allowances, { table, bonus: Math.min(typed.bonus, savedPayeBase) })
+  const sarsOnSavedItems = calculateMonthlyPaye(savedPayeBase - Math.min(annualSaved, savedPayeBase), dateOfBirth, null, allowances, { table, bonus: Math.min(annualSaved, savedPayeBase) })
   const automatic = Boolean(opts?.forceAutoPaye) || Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
     || Math.abs(typed.paye - bonusAsMonthly) < 0.05 || Math.abs(typed.paye - sarsOnGross) < 0.05 || Math.abs(typed.paye - sarsPaye) < 0.05
     || Math.abs(typed.paye - sarsOnPrevious) < 0.05 || Math.abs(typed.paye - sarsOnSaved) < 0.05 || Math.abs(typed.paye - sarsOnSavedItems) < 0.05
@@ -394,7 +398,8 @@ function hasPayRate(emp: EmployeeRow): boolean {
 
 /** Mirrors kaisync-web/src/lib/payroll-readiness.ts isEligibleForPeriod. */
 function isEligibleForPeriod(emp: EmployeeRow, periodStart: string, periodEnd: string): boolean {
-  if (!emp.is_active) return false
+  // Someone who left stays on the payroll up to and including the month of their last day (30 Dec 2026).
+  if (!onPayrollForMonth(emp, periodStart)) return false
   if (emp.employment_date && emp.employment_date > periodEnd) return false
   if (emp.termination_date && emp.termination_date < periodStart) return false
   const contractor = emp.worker_type === 'contractor' || emp.worker_type === 'subcontractor'
@@ -523,46 +528,6 @@ function latestSalaryOnOrBefore(history: SalaryHistoryEntry[], asOf: string): Sa
     })[0]
 }
 
-/** Keeps this month on the salary stored on the person when an older history row would override it. */
-async function recordSalaryChange(
-  admin: SupabaseClient,
-  companyId: string,
-  employeeId: string,
-  monthlySalary: number,
-  hourlyRate: number,
-  dailyRate: number,
-  periodEnd: string,
-  history: SalaryHistoryEntry[]
-): Promise<string | null> {
-  const applicable = latestSalaryOnOrBefore(history, periodEnd)
-  if (!applicable) return null
-  const same =
-    Math.abs(applicable.monthly_salary - monthlySalary) < 0.005 &&
-    Math.abs(applicable.hourly_rate - hourlyRate) < 0.005 &&
-    Math.abs(applicable.daily_rate - dailyRate) < 0.005
-  if (same) return null
-  const createdAt = new Date().toISOString()
-  const { error } = await admin.from('employee_salary_history').insert({
-    employee_id: employeeId,
-    company_id: companyId,
-    effective_date: periodEnd,
-    monthly_salary: monthlySalary,
-    hourly_rate: hourlyRate,
-    daily_rate: dailyRate,
-    note: 'Updated from payslip',
-    created_at: createdAt,
-  })
-  if (error) return error.message
-  history.push({
-    effective_date: periodEnd,
-    monthly_salary: monthlySalary,
-    hourly_rate: hourlyRate,
-    daily_rate: dailyRate,
-    created_at: createdAt,
-  })
-  return null
-}
-
 async function loadSalaryHistory(
   admin: SupabaseClient,
   companyId: string,
@@ -570,7 +535,7 @@ async function loadSalaryHistory(
 ): Promise<SalaryHistoryEntry[]> {
   const { data } = await admin
     .from('employee_salary_history')
-    .select('effective_date, monthly_salary, hourly_rate, daily_rate, created_at')
+    .select('effective_date, monthly_salary, hourly_rate, daily_rate, created_at, kind')
     .eq('company_id', companyId)
     .eq('employee_id', employeeId)
     .order('effective_date', { ascending: false })
@@ -581,6 +546,7 @@ async function loadSalaryHistory(
     hourly_rate: Number(row.hourly_rate ?? 0),
     daily_rate: Number(row.daily_rate ?? 0),
     created_at: (row.created_at as string | null) ?? null,
+    kind: (row.kind as string | null) ?? null,
   }))
 }
 
@@ -928,7 +894,7 @@ async function handleGenerate(
 
   const [{ data: emps, error: empErr, count: totalPeople }, templates] = await Promise.all([
     admin.from('employees').select(EMP_SELECT, { count: 'exact' })
-      .eq('company_id', companyId).eq('is_active', true)
+      .eq('company_id', companyId).or(`is_active.eq.true,termination_date.gte.${periodStart}`)
       .order('id').range(offset, offset + limit - 1),
     loadShiftTemplates(admin, companyId),
   ])
@@ -957,7 +923,7 @@ async function handleGenerate(
   }
   type PriorSlip = { employee_id: string; period_start: string; payslip_lines: Record<string, unknown> | null; pay_full_base_salary: boolean | null; waive_penalties: boolean | null }
   type LeaveRow = { employee_id: string; leave_type: string | null; start_date: string; end_date: string; total_days: number | null; half_day_start: boolean | null; half_day_end: boolean | null }
-  type SalaryRow = { employee_id: string; effective_date: string; monthly_salary: number | null; hourly_rate: number | null; daily_rate: number | null; created_at: string | null }
+  type SalaryRow = { employee_id: string; effective_date: string; monthly_salary: number | null; hourly_rate: number | null; daily_rate: number | null; created_at: string | null; kind?: string | null }
   type YtdRow = { employee_id: string; gross_pay: number | null; net_pay: number | null; deductions_breakdown: unknown }
   type AbsenceRow = { employee_id: string; date: string }
 
@@ -991,7 +957,7 @@ async function handleGenerate(
         .lte('start_date', periodEnd).gte('end_date', periodStart)
         .order('id').range(from, to)),
       fetchForIds<SalaryRow>(ids, part => (from, to) => admin.from('employee_salary_history')
-        .select('employee_id, effective_date, monthly_salary, hourly_rate, daily_rate, created_at')
+        .select('employee_id, effective_date, monthly_salary, hourly_rate, daily_rate, created_at, kind')
         .eq('company_id', companyId).in('employee_id', part)
         .order('id').range(from, to)),
       fetchForIds<YtdRow>(ids, part => (from, to) => admin.from('payment_approvals')
@@ -1069,6 +1035,7 @@ async function handleGenerate(
         hourly_rate: Number(row.hourly_rate ?? 0),
         daily_rate: Number(row.daily_rate ?? 0),
         created_at: row.created_at ?? null,
+        kind: row.kind ?? null,
       }))
       .sort((a, b) => (a.effective_date < b.effective_date ? 1 : a.effective_date > b.effective_date ? -1 : 0))
     const ytdPrior = ytdFromRows(ytdBy.get(raw.id) ?? [])
@@ -1370,17 +1337,7 @@ async function handleRecalculate(
   }
 
   const empRow = emp as EngineEmployee
-  const salaryError = await recordSalaryChange(
-    admin,
-    companyId,
-    payment.employee_id,
-    Number(empRow.monthly_salary ?? 0),
-    Number(empRow.hourly_rate ?? 0),
-    Number(empRow.daily_rate ?? 0),
-    payment.period_end,
-    salaryHistory
-  )
-  if (salaryError) return json({ ok: false, error: salaryError }, 500)
+  // Salary history is written by the database whenever pay rates change on the profile (30 Dec 2026), not here.
   const shiftTemplate =
     (empRow.shift_template_id ? templates.byId.get(empRow.shift_template_id) : null) ??
     templates.defaultTemplate
@@ -1528,29 +1485,17 @@ async function handleSaveLines(
   const hourly = Number(emp?.hourly_rate) || 0
   // The UIF on a payslip is kept as the person's fixed UIF only when HR typed it (23 Dec 2026). Copying it on every
   // save froze UIF at an old amount when pay changed.
-  const employeeUpdate = {
-    monthly_salary: totals.regular,
-    ...((body.lines as Record<string, unknown>).uifTyped === true ? { uif_fixed_amount: lineAmount(body.lines.uif) } : {}),
+  // A payslip's salary line is for that month only (30 Dec 2026): saving a payslip no longer changes the person's
+  // monthly salary (a part month or hourly pay used to overwrite it). Salary changes are made on the employee profile,
+  // where the database records them in salary history.
+  if ((body.lines as Record<string, unknown>).uifTyped === true) {
+    const { error: uifErr } = await admin
+      .from('employees')
+      .update({ uif_fixed_amount: lineAmount(body.lines.uif) })
+      .eq('id', payment.employee_id)
+      .eq('company_id', companyId)
+    if (uifErr) return json({ ok: false, error: uifErr.message }, 500)
   }
-  const { error: salaryErr } = await admin
-    .from('employees')
-    .update(employeeUpdate)
-    .eq('id', payment.employee_id)
-    .eq('company_id', companyId)
-  if (salaryErr) return json({ ok: false, error: salaryErr.message }, 500)
-
-  const history = await loadSalaryHistory(admin, companyId, payment.employee_id)
-  const historyErr = await recordSalaryChange(
-    admin,
-    companyId,
-    payment.employee_id,
-    totals.regular,
-    hourly,
-    daily,
-    payment.period_end,
-    history
-  )
-  if (historyErr) return json({ ok: false, error: historyErr }, 500)
 
   const priorAudit = Array.isArray(payment.audit_log) ? payment.audit_log : []
   const { error: updErr } = await admin

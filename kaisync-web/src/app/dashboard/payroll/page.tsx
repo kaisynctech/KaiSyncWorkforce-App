@@ -237,7 +237,8 @@ export default function PayrollPage() {
         .from('employees')
         .select('id, name, surname, is_active, worker_type, employment_date, termination_date, monthly_salary, hourly_rate, daily_rate')
         .eq('company_id', cid)
-        .eq('is_active', true),
+        // People who left stay on the roster up to and including the month of their last day (30 Dec 2026).
+        .or(`is_active.eq.true,termination_date.gte.${from}`),
     ])
 
     if (payErr || lockErr) {

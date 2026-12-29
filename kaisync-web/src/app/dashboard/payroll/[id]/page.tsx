@@ -1,6 +1,7 @@
 'use client'
 
 import { ReopenPayslip } from '@/components/payroll/ReopenPayslip'
+import { FinalPayPanel } from '@/components/payroll/FinalPayPanel'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { employeeWriteMessage } from '@/lib/employees'
 import { useParams, useRouter } from 'next/navigation'
@@ -55,6 +56,7 @@ import { StepUpDialog } from '@/components/step-up-dialog'
 import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { exactOvertimeRate, overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
+import { annualPayments } from '@/lib/payroll/final-pay'
 import { isPayItemLine, mergePayItemLines, parsePayItems, payeBaseWith, uifBaseWith, type PayItems } from '@/lib/payroll/pay-items'
 import { autoUif, taxablePay } from '@/lib/payroll/slip-tax'
 import {
@@ -1447,27 +1449,29 @@ export default function PayslipDetailPage() {
     const table = taxTableFor(payment.period_end, taxYears)
     // What is not taxed (part of allowances and claims) is left out of PAYE; commission is also left out of UIF (23 Dec 2026).
     const payeBase = payeBaseWith(taxable, piNow)
-    const bonus = Math.min(moneyValue(next.bonus), payeBase)
+    // Leave paid out when someone leaves is an annual payment too (SARS code 3605), taxed with the bonus (30 Dec 2026).
+    const annual = annualPayments(moneyValue(next.bonus), extraRef.current.earnings)
+    const bonus = Math.min(annual, payeBase)
     const paye = calculateMonthlyPaye(payeBase - bonus, dateOfBirth, null, payeAllowances, { table, bonus })
     // PAYE worked out on gross before 23 Dec 2026 (unpaid leave not taken off) is automatic too.
-    const grossBonus = Math.min(moneyValue(next.bonus), gross)
+    const grossBonus = Math.min(annual, gross)
     const payeOnGross = calculateMonthlyPaye(gross - grossBonus, dateOfBirth, null, payeAllowances, { table, bonus: grossBonus })
     // So is PAYE worked out before the unpaid leave amount was changed on this page.
     const prevKey = autoApplied.current?.startsWith(`${payment.id}|`) ? autoApplied.current.split('|') : null
     const prevUnpaid = prevKey && prevKey.length > 3 ? moneyValue(prevKey[3]) : null
     const prevTaxable = prevUnpaid !== null ? taxablePay(gross, prevUnpaid) : undefined
-    const prevBonus = prevTaxable !== undefined ? Math.min(moneyValue(next.bonus), prevTaxable) : 0
+    const prevBonus = prevTaxable !== undefined ? Math.min(annual, prevTaxable) : 0
     const payeOnPrevious = prevTaxable !== undefined ? calculateMonthlyPaye(prevTaxable - prevBonus, dateOfBirth, null, payeAllowances, { table, bonus: prevBonus }) : NaN
     const currentPaye = moneyValue(next.paye)
     const flatEighteen = Math.round(gross * 0.18 * 100) / 100
     const previousGross = gross - moneyValue(next.overtime) + moneyValue(lines.overtime)
-    const previousBonus = Math.min(moneyValue(lines.bonus), previousGross)
+    const previousBonus = Math.min(annualPayments(moneyValue(lines.bonus), extraRef.current.earnings), previousGross)
     const previousSars = calculateMonthlyPaye(previousGross - previousBonus, dateOfBirth, null, payeAllowances, { table, bonus: previousBonus })
     // The same on the pay this payslip is taxed on before the overtime change: after unpaid leave and without the
     // untaxed part of allowances and claims (23 Dec 2026). Without it PAYE stayed put when overtime changed.
     const previousTaxable = taxablePay(previousGross, moneyValue(next.unpaidLeave))
     const previousPayeBase = payeBaseWith(previousTaxable, piNow)
-    const previousBaseBonus = Math.min(moneyValue(lines.bonus), previousPayeBase)
+    const previousBaseBonus = Math.min(annualPayments(moneyValue(lines.bonus), extraRef.current.earnings), previousPayeBase)
     const previousSarsOnBase = calculateMonthlyPaye(previousPayeBase - previousBaseBonus, dateOfBirth, null, payeAllowances, { table, bonus: previousBaseBonus })
     // Before 10 Dec 2026 the bonus was taxed as monthly pay: that figure is automatic too.
     const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, payeAllowances, { table })
@@ -2647,6 +2651,22 @@ export default function PayslipDetailPage() {
             <p className="text-[11px] text-text-disabled mt-5">Powered by KaiSync Workforce</p>
           </div>
         </div>
+
+        {payment.period_start && payment.period_end && (
+          <FinalPayPanel
+            employeeId={payment.employee_id}
+            paymentId={payment.id}
+            periodStart={payment.period_start}
+            periodEnd={payment.period_end}
+            editable={payment.status === 'pending'}
+            extraEarnings={extraEarnings}
+            onApply={earnings => {
+              setExtraEarnings(earnings)
+              setMeibcApplied(true)
+              void saveLines(lines, undefined, { earnings, deductions: extraDeductions, meibcApplied: true })
+            }}
+          />
+        )}
 
         <div className="flex flex-wrap items-center justify-end gap-2">
           <button

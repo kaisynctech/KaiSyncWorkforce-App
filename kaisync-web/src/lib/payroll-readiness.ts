@@ -1,3 +1,4 @@
+import { onPayrollForMonth } from '@/lib/payroll/final-pay'
 /**
  * Payroll readiness — ports KaiFlow.Timesheets.Maui/Helpers/PayrollReadiness.cs
  */
@@ -79,7 +80,8 @@ export function isEligibleForPeriod(
   periodStart: string,
   periodEnd: string
 ): boolean {
-  if (!emp.is_active) return false
+  // Someone who left stays on the payroll up to and including the month of their last day (30 Dec 2026).
+  if (!onPayrollForMonth(emp, periodStart)) return false
   if (emp.employment_date && emp.employment_date > periodEnd) return false
   if (emp.termination_date && emp.termination_date < periodStart) return false
   const contractor = emp.worker_type === 'contractor' || emp.worker_type === 'subcontractor'
@@ -93,7 +95,7 @@ export function isOnPayrollRoster(
   periodStart: string,
   periodEnd: string
 ): boolean {
-  if (!emp.is_active) return false
+  if (!onPayrollForMonth(emp, periodStart)) return false
   if (emp.worker_type === 'contractor' || emp.worker_type === 'subcontractor') return false
   if (emp.employment_date && emp.employment_date > periodEnd) return false
   if (emp.termination_date && emp.termination_date < periodStart) return false
