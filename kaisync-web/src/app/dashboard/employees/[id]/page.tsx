@@ -20,6 +20,7 @@ import { downloadPayslipTemplatePdf, imageUrlToDataUrl, sundayHolidayHoursOf } f
 import { companyLetterhead } from '@/lib/letterhead'
 import type { Employee, LeaveRequest, TimePunch } from '@/types/database'
 import { SarsDetailsPersonCard } from '@/components/employees/SarsDetailsPersonCard'
+import { SalaryHistoryCard } from '@/components/employees/SalaryHistoryCard'
 
 type PairSession = {
   punchIn: string
@@ -591,6 +592,8 @@ export default function EmployeeDetailPage() {
                 <SarsDetailsPersonCard employeeId={employee.id} title={false} onSaved={() => void loadEmployee()} />
               </div>
             </div>
+
+            <SalaryHistoryCard employeeId={employee.id} refreshKey={Number(employee.monthly_salary ?? 0) + Number(employee.hourly_rate ?? 0) + Number(employee.daily_rate ?? 0)} />
           </>
         )}
 
