@@ -24,4 +24,12 @@ describe('salary history', () => {
       ['b', 'R20 000,00 / month', null],
     ])
   })
+  it('a change back-dated to before the day history started still comes after the first row', () => {
+    const v = salaryViews([
+      row({ id: 'b', kind: 'baseline', monthly_salary: 45300, effective_date: '2026-12-29', created_at: '2026-12-29T08:00:00Z' }),
+      row({ id: 'c', monthly_salary: 47000, effective_date: '2026-12-01', created_at: '2026-12-29T09:00:00Z' }),
+    ])
+    expect(v.map(x => x.id)).toEqual(['c', 'b'])
+    expect(v[0].change?.replace(/[\u00a0\u202f]/g, ' ')).toBe('+R1 700,00 (+3.8%)')
+  })
 })

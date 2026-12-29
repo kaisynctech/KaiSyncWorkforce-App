@@ -19,7 +19,10 @@ export function payOf(r: Pick<SalaryRow, 'monthly_salary' | 'hourly_rate' | 'dai
 
 /** Newest first, each with the change from the row before it (same pay unit only). */
 export function salaryViews(rows: SalaryRow[]): SalaryView[] {
-  const asc = [...rows].sort((a, b) => a.effective_date.localeCompare(b.effective_date) || a.created_at.localeCompare(b.created_at))
+  // The baseline / starting row is the pay before any recorded change, so it always comes first, even when a later
+  // change is back-dated to before the day history started.
+  const first = (r: SalaryRow) => (r.kind === 'change' ? 1 : 0)
+  const asc = [...rows].sort((a, b) => first(a) - first(b) || a.effective_date.localeCompare(b.effective_date) || a.created_at.localeCompare(b.created_at))
   const out: SalaryView[] = asc.map((r, i) => {
     const p = payOf(r)
     let change: string | null = null
