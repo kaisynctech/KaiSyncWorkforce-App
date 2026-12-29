@@ -66,7 +66,7 @@ export function SarsCodesCard({ companyId, taxYear }: { companyId: string; taxYe
     setLoading(false)
   }, [companyId, taxYear])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load]) // eslint-disable-line react-hooks/set-state-in-effect
 
   const std = useMemo(() => (codes ? standardLines(codes) : []), [codes])
 

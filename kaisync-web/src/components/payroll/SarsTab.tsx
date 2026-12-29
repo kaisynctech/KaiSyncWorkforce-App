@@ -12,6 +12,7 @@ import { createClient } from '@/lib/supabase/client'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { loadPayrollSettings } from '@/lib/payroll-settings'
 import { SarsCodesCard } from '@/components/payroll/SarsCodesCard'
+import { BeforeKaisync } from '@/components/payroll/BeforeKaisync'
 import { companyLetterhead } from '@/lib/letterhead'
 import { buildEmp201Pdf } from '@/lib/sars-pdf'
 import {
@@ -374,12 +375,13 @@ export function SarsTab() {
                 </tbody>
               </table>
             </div>
-            {beforeKaisync.length > 0 && <p className="text-[11.5px] text-text-secondary mt-1.5">Months before KaiSync will be added from your old payroll for the IRP5 certificates and the EMP501.</p>}
+            {beforeKaisync.length > 0 && <p className="text-[11.5px] text-text-secondary mt-1.5">Add the months before KaiSync from your old payroll under Before KaiSync below.</p>}
           </section>
         </>
       )}
 
       {companyId && <SarsCodesCard companyId={companyId} taxYear={taxYear} />}
+      {companyId && !loading && <BeforeKaisync companyId={companyId} taxYear={taxYear} firstKaisyncMonth={firstMonth ?? null} />}
 
       <section className="card px-3 py-2.5">
         <p className="section-label mb-1">IRP5 / IT3(a) and EMP501</p>
