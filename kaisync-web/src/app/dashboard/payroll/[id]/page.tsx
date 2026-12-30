@@ -479,6 +479,7 @@ export default function PayslipDetailPage() {
   extraRef.current = { earnings: extraEarnings, deductions: extraDeductions, meibcApplied }
   // Extra earnings as last saved: when a save changes them, PAYE and UIF are worked out again (30 Dec 2026).
   const savedEarningsRef = useRef<PayslipExtraLine[] | null>(null)
+  const linesBeforeEdit = useRef<SlipLines | null>(null)
   const [bonusAmount, setBonusAmount] = useState('')
   const [bonusNote, setBonusNote] = useState('')
   const [salaryInput, setSalaryInput] = useState('')
@@ -1828,7 +1829,7 @@ export default function PayslipDetailPage() {
             min="0"
             step="0.01"
             value={lines[key]}
-            onFocus={() => { if (key === 'overtime') overtimeBeforeEdit.current = lines.overtime }}
+            onFocus={() => { if (key === 'overtime') overtimeBeforeEdit.current = lines.overtime; linesBeforeEdit.current = lines }}
             onChange={e => setLines(current => ({ ...current, [key]: e.target.value }))}
             onBlur={e => {
               if (key === 'overtime') {
@@ -1849,7 +1850,10 @@ export default function PayslipDetailPage() {
                 setExtraDeductions(deductions)
               }
               setLines(next)
-              void saveLines(next, undefined, { ...extraRef.current, deductions }, key === 'paye' || key === 'uif' ? undefined : lines)
+              // The lines as they were when the field was entered (typing already changed them), 31 Dec 2026.
+              const before = linesBeforeEdit.current ?? lines
+              linesBeforeEdit.current = null
+              void saveLines(next, undefined, { ...extraRef.current, deductions }, key === 'paye' || key === 'uif' ? undefined : before)
             }}
             className="h-8 w-[6.5rem] rounded-md border border-border/70 bg-transparent px-2 text-right text-[12px] text-text-primary outline-none"
           />
