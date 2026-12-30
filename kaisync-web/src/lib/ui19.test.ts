@@ -17,13 +17,13 @@ describe('UI-19 rows', () => {
       p({ id: 'f', surname: 'Casual', uif_exempt: true, pay_by_hour: true }),
     ], [
       { employee_id: 'a', status: 'approved', gross_pay: 22000, regular_hours: 0, overtime_hours: 0, pay_basis: 'monthly' },
-      { employee_id: 'b', status: 'approved', gross_pay: 7193.55, regular_hours: 56, overtime_hours: 0, pay_basis: 'monthly' },
+      { employee_id: 'b', status: 'approved', gross_pay: 17193.55, regular_hours: 56, overtime_hours: 0, pay_basis: 'monthly', payslip_lines: { extraEarnings: [{ id: 'ls:3901:t0:TEST0001:20261210', label: 'Severance', amount: 10000 }] } },
       { employee_id: 'f', status: 'approved', gross_pay: 600, regular_hours: 16, overtime_hours: 0, pay_basis: 'hourly' },
     ], '2026-12')
     expect(rows.map(r => r.surname)).toEqual(['Botha', 'Casual', 'du Plessis'])
     const ruth = rows.find(r => r.surname === 'du Plessis')!
     expect(ruth).toMatchObject({ initials: 'RA', gross: 22000, hours: 173, ended: null, reason: null, contributor: true, issues: [] })
-    expect(rows.find(r => r.surname === 'Botha')).toMatchObject({ ended: '2026-12-10', reason: 6, contributor: true, hours: 56 })
+    expect(rows.find(r => r.surname === 'Botha')).toMatchObject({ ended: '2026-12-10', reason: 6, contributor: true, hours: 56, gross: 7193.55 })
     expect(rows.find(r => r.surname === 'Casual')).toMatchObject({ contributor: false, nonContributorReason: 1, hours: 16 })
   })
 })

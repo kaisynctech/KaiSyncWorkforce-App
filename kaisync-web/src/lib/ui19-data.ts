@@ -11,7 +11,7 @@ export async function loadUi19(supabase: SupabaseClient, companyId: string, mont
   let people = supabase.from('employees')
     .select('id, name, surname, id_number, id_type, employment_date, termination_date, termination_reason, uif_exempt, worker_type, is_active, daily_hours, work_days_weekly, pay_by_hour')
     .eq('company_id', companyId)
-  let slips = supabase.from('payment_approvals').select('employee_id, status, gross_pay, regular_hours, overtime_hours, pay_basis')
+  let slips = supabase.from('payment_approvals').select('employee_id, status, gross_pay, regular_hours, overtime_hours, pay_basis, payslip_lines')
     .eq('company_id', companyId).gte('period_start', start).lte('period_start', end).neq('status', 'rejected')
   if (employeeId) { people = people.eq('id', employeeId); slips = slips.eq('employee_id', employeeId) }
   const [settings, company, pRes, sRes] = await Promise.all([

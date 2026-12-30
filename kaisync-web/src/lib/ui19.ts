@@ -10,6 +10,8 @@
  * H reason code, I contributor (yes / no), J non-contributor reason code; then the employer's declaration.
  * KaiSync makes the form from the payslips; HR submits it on uFiling (or to the UIF) and signs the paper form.
  */
+import { notUifPay } from '@/lib/payroll/back-pay'
+import { parseExtraLines } from '@/lib/payslip-extra-lines'
 import { jsPDF } from 'jspdf'
 
 export const UI19_TERMINATION_CODES: readonly (readonly [number, string])[] = [
@@ -35,7 +37,7 @@ export type Ui19Person = {
   uif_exempt: boolean | null; worker_type: string | null; is_active: boolean | null
   daily_hours: number | null; work_days_weekly: number | null; pay_by_hour: boolean | null
 }
-export type Ui19Slip = { employee_id: string; status: string; gross_pay: number | string | null; regular_hours: number | string | null; overtime_hours: number | string | null; pay_basis: string | null }
+export type Ui19Slip = { employee_id: string; status: string; gross_pay: number | string | null; regular_hours: number | string | null; overtime_hours: number | string | null; pay_basis: string | null; payslip_lines?: unknown }
 export type Ui19Row = {
   employeeId: string; surname: string; initials: string; idNumber: string; gross: number; hours: number
   started: string | null; ended: string | null; reason: number | null; contributor: boolean; nonContributorReason: number | null
@@ -60,7 +62,8 @@ export function ui19Rows(people: readonly Ui19Person[], slips: readonly Ui19Slip
     if (p.termination_date && p.termination_date < start) continue
     if (!p.termination_date && p.is_active === false) continue
     const mine = slips.filter(s => s.employee_id === p.id && s.status !== 'rejected')
-    const gross = r2(mine.reduce((t, s) => t + num(s.gross_pay), 0))
+    // UIF remuneration: severance and other lump sums on leaving are not remuneration for UIF (same rule as the deduction).
+    const gross = r2(mine.reduce((t, s) => t + num(s.gross_pay) - notUifPay(parseExtraLines((s.payslip_lines as { extraEarnings?: unknown } | null)?.extraEarnings)), 0))
     const clocked = mine.reduce((t, s) => t + num(s.regular_hours) + num(s.overtime_hours), 0)
     const salaried = mine.some(s => String(s.pay_basis ?? '').toLowerCase().startsWith('month')) || (!p.pay_by_hour && mine.length > 0)
     // Salaried: the contracted hours for the days employed in the month (a start or last day in the month counts part).
