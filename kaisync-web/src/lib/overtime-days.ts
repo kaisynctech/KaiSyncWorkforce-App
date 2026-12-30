@@ -2,6 +2,7 @@
  * Clocked overtime per person per day for a month (31 Dec 2026), worked out the same way as the payslip screen
  * (each person's shift, or the company default; the company's late and overtime-start minutes; the company time zone).
  */
+import { fetchAllPages } from '@/lib/fetch-pages'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildPunchSessions, toLocalDateStr, type ShiftTemplateLike } from '@/lib/punch-session'
 import { SHIFT_TEMPLATE_NAMED_SELECT } from '@/lib/shift-template-schedule'
@@ -64,8 +65,12 @@ export async function loadOvertimeMonth(sb: SupabaseClient, companyId: string, m
   const fallback = tpl.find(t => t.is_default) ?? null
   // Up to midday after the month ends, so a shift that runs past midnight on the last day has its clock-out.
   const next = new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5, 7)) - 1, Number(to.slice(8, 10)) + 1)).toISOString().slice(0, 10)
-  const punches = await all<PunchLike>((a, b) => sb.from('time_punches').select('id, employee_id, type, date_time')
-    .eq('company_id', companyId).gte('date_time', `${from}T00:00:00`).lte('date_time', `${next}T12:00:00`).order('date_time').order('id').range(a, b))
+  // Read several pages at a time: a busy month has 14,000+ clock records.
+  const punches = await fetchAllPages<PunchLike>(
+    () => sb.from('time_punches').select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId).gte('date_time', `${from}T00:00:00`).lte('date_time', `${next}T12:00:00`),
+    (a, b) => sb.from('time_punches').select('id, employee_id, type, date_time')
+      .eq('company_id', companyId).gte('date_time', `${from}T00:00:00`).lte('date_time', `${next}T12:00:00`).order('date_time').order('id').range(a, b))
   const byPerson = new Map<string, PunchLike[]>()
   for (const p of punches) byPerson.set(p.employee_id, [...(byPerson.get(p.employee_id) ?? []), p])
   const days: OtDay[] = []

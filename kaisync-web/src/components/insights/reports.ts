@@ -12,6 +12,7 @@ import type {
 } from '@/lib/insights/types'
 
 import { LEAVE_REPORTS } from './leave-reports'
+import { ATTENDANCE_REPORTS } from './attendance-reports'
 export type ReportFilters = { from: string; to: string; branch: string; department: string }
 export type ReportOutput = { kpis?: PdfKpi[]; tables: TableSpec<any>[]; options?: { branches: string[]; departments: string[] } } // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -422,6 +423,6 @@ export const REPORTS: ReportDef[] = [
   },
 ]
 
-REPORTS.push(...LEAVE_REPORTS)
+REPORTS.push(...ATTENDANCE_REPORTS, ...LEAVE_REPORTS)
 
 export const SECTION_ORDER: ReportDef['section'][] = ['People', 'Leave', 'Jobs', 'Money', 'Payroll']
