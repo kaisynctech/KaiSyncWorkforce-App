@@ -324,11 +324,14 @@ export async function refreshPayslipFromAttendance(
   companyId: string,
   pay: { employee_id: string; period_start: string; period_end: string },
 ): Promise<PayrollResult<boolean>> {
+  // Same people, in the same order, as the payroll function: active, or left on or after the month's first day
+  // (final pay). Counting only active people pointed at the next person when someone had left that month (31 Dec 2026).
+  const { start: monthStart } = calendarMonthBounds(pay.period_start)
   const { count, error } = await supabase
     .from('employees')
     .select('id', { count: 'exact', head: true })
     .eq('company_id', companyId)
-    .eq('is_active', true)
+    .or(`is_active.eq.true,termination_date.gte.${monthStart}`)
     .lt('id', pay.employee_id)
   if (error) return { ok: false, message: error.message }
   const result = await callPayrollGenerateFunction(supabase, {
