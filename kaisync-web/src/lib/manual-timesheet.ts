@@ -44,11 +44,11 @@ export function manualTimesheetIsOvernight(timeIn: string, timeOut: string): boo
 export async function submitManualTimesheet(
   supabase: SupabaseClient,
   input: ManualTimesheetInput,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true; waiting: boolean } | { ok: false; message: string }> {
   const problem = manualTimesheetProblem(input)
   if (problem) return { ok: false, message: problem }
 
-  const { error } = await supabase.rpc('employee_submit_timesheet', {
+  const { data, error } = await supabase.rpc('employee_submit_timesheet', {
     p_company_id: input.companyId,
     p_employee_id: input.employeeId,
     p_work_date: input.workDate,
@@ -58,5 +58,6 @@ export async function submitManualTimesheet(
     p_session_token: input.sessionToken ?? null,
   })
   if (error) return { ok: false, message: error.message }
-  return { ok: true }
+  // A worker's own timesheet waits for HR (31 Dec 2026); HR and managers add it straight away.
+  return { ok: true, waiting: (data as { status?: string } | null)?.status === 'waiting' }
 }

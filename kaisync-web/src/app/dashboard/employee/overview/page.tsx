@@ -1907,13 +1907,15 @@ export default function EmployeeOverviewPage() {
               </button>
             </div>
             <p className="text-[12px] text-text-secondary">
-              Use this if you forgot to clock in or out. Enter the date and times for that day.
+              Use this if you forgot to clock in. HR approves the day before it counts.
             </p>
             <ManualTimesheetForm
               companyId={companyIdRef.current}
               employeeId={empIdRef.current}
               sessionToken={tokRef.current}
-              onSaved={() => {
+              onSaved={(_date, waiting) => {
+                // Sent to HR: keep the window open so the worker sees it was sent.
+                if (waiting) return
                 setShowManualTimesheet(false)
                 void init({ soft: true })
               }}

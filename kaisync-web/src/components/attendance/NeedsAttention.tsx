@@ -49,19 +49,21 @@ type LateClaim = {
   claimed_time: string | null; reason: string | null; status: string
   evidence: { reminders?: { kind: string; at: string; delivered: number }[]; first_opened?: string | null; address?: string | null; has_location?: boolean; month_count?: number } | null
 }
+/** A worker's own timesheet (forgot to clock in) waiting for HR (31 Dec 2026). */
+type SheetReq = { id: string; employee_id: string; work_date: string; time_in: string; time_out: string; reason: string | null; status: string }
 type ReminderSettings = {
   enabled: boolean; first_after_min: number; second_after_min: number; still_after_min: number; repeat_min: number; close_at_midnight: boolean
 }
 
-type Kind = 'not_in' | 'absent' | 'still_in' | 'no_out' | 'approve' | 'claim_in' | 'working' | 'not_started' | 'done' | 'leave' | 'off'
-const ATTENTION: Kind[] = ['not_in', 'absent', 'still_in', 'no_out', 'approve', 'claim_in']
+type Kind = 'not_in' | 'absent' | 'still_in' | 'no_out' | 'approve' | 'claim_in' | 'sheet' | 'working' | 'not_started' | 'done' | 'leave' | 'off'
+const ATTENTION: Kind[] = ['not_in', 'absent', 'still_in', 'no_out', 'approve', 'claim_in', 'sheet']
 const KIND_LABEL: Record<Kind, string> = {
   not_in: 'Not clocked in', absent: 'Didn\'t clock in', still_in: 'Still clocked in', no_out: 'Didn\'t clock out',
-  approve: 'To approve', claim_in: 'Arrival to approve', working: 'Working', not_started: 'Not started yet', done: 'Done', leave: 'On leave', off: 'Off',
+  approve: 'To approve', claim_in: 'Arrival to approve', sheet: 'Timesheet to approve', working: 'Working', not_started: 'Not started yet', done: 'Done', leave: 'On leave', off: 'Off',
 }
 const KIND_PILL: Record<Kind, string> = {
   not_in: 'bg-red-50 text-red-700', absent: 'bg-red-50 text-red-700', still_in: 'bg-amber-50 text-amber-700',
-  no_out: 'bg-amber-50 text-amber-700', approve: 'bg-violet-50 text-violet-700', claim_in: 'bg-violet-50 text-violet-700', working: 'bg-blue-50 text-blue-700',
+  no_out: 'bg-amber-50 text-amber-700', approve: 'bg-violet-50 text-violet-700', claim_in: 'bg-violet-50 text-violet-700', sheet: 'bg-violet-50 text-violet-700', working: 'bg-blue-50 text-blue-700',
   not_started: 'bg-blue-50 text-blue-700', done: 'bg-emerald-50 text-emerald-700', leave: 'bg-violet-50 text-violet-700',
   off: 'bg-slate-100 text-slate-700',
 }
@@ -78,6 +80,7 @@ type Row = {
   detail: string
   approval: Approval | null
   claim: LateClaim | null
+  sheet?: SheetReq | null
   prefill: CorrectAttendancePrefill
 }
 
@@ -167,7 +170,7 @@ const STATUS_TABS = [
   statusTab('all', 'All', [], 'slate'),
   statusTab('not_in', 'Not clocked in', ['not_in', 'absent'], 'red'),
   statusTab('still_in', 'Still clocked in', ['still_in', 'no_out'], 'amber'),
-  statusTab('approve', 'To approve', ['approve', 'claim_in'], 'purple'),
+  statusTab('approve', 'To approve', ['approve', 'claim_in', 'sheet'], 'purple'),
   statusTab('done', 'Done', ['done', 'working', 'not_started'], 'green'),
   statusTab('away', 'Leave / off', ['leave', 'off'], 'gray'),
 ]
@@ -192,11 +195,15 @@ export type AttentionInput = {
   people: Person[]; shifts: Map<string, AttentionShift>; punches: Punch[]; leaves: Leave[]; marks: Mark[]
   approvals: Approval[]; sent: Sent[]; reminders: Map<string, ReminderRow>; remindersReady: boolean
   claims?: LateClaim[]
+  /** Workers' timesheets waiting for HR. */
+  sheets?: SheetReq[]
+  /** Also show waiting timesheets for days before these dates (the Needs attention screen; not Payroll counts). */
+  allWaitingSheets?: boolean
   from: string; to: string; today: { date: string; minutes: number }; timeZone: string
 }
 
 /** One row per employee per day with what's wrong (shared by Needs attention and Payroll). */
-export function buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, claims = [], from, to, today, timeZone }: AttentionInput): Row[] {
+export function buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, claims = [], sheets = [], allWaitingSheets = false, from, to, today, timeZone }: AttentionInput): Row[] {
   const byPersonDay = new Map<string, Punch[]>()
   const lastBefore = new Map<string, Punch>()
   for (const p of punches) {
@@ -211,6 +218,15 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
   for (const a of approvals) apByOut.set(`${a.employee_id}|${a.day}`, a)
   const claimOn = new Map<string, LateClaim>()
   for (const c of claims) if (c.status !== 'not_claimed') claimOn.set(`${c.employee_id}|${c.day}`, c)
+  const sheetOn = new Map<string, SheetReq>()
+  for (const r of sheets) if (r.status === 'waiting') sheetOn.set(`${r.employee_id}|${r.work_date}`, r)
+  const usedSheets = new Set<string>()
+  const sheetRow = (person: Person, shift: AttentionShift | null, r: SheetReq, key: string): Row => {
+    usedSheets.add(r.id)
+    const t = (iso: string) => clock(zoned(new Date(iso), timeZone).minutes)
+    return { key, person, shift, day: r.work_date, kind: 'sheet', inAt: null, outAt: null, lateMin: 0, approval: null, claim: null, sheet: r,
+      detail: `forgot to clock in · says ${t(r.time_in)}–${t(r.time_out)}${r.reason ? `: "${r.reason}"` : ''}`, prefill: {} }
+  }
   const leaveOn = (id: string, d: string) => leaves.find(l => l.employee_id === id && l.start_date <= d && l.end_date >= d) ?? null
   const markOn = (id: string, d: string) => marks.find(m => m.employee_id === id && m.day === d) ?? null
   const reminded = (id: string, d: string, prefix: string) => sent
@@ -246,6 +262,12 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
       const base = { key: `${person.id}|${day}`, person, shift, day, approval: ap, claim: cl, lateMin,
         inAt: firstIn?.date_time ?? null, outAt: last && last.type === 'out' ? last.date_time : (outs[outs.length - 1]?.date_time ?? null) }
       const isToday = day === today.date
+      const sh = sheetOn.get(`${person.id}|${day}`)
+      if (sh) {
+        // The worker sent a timesheet for this day: HR approves or declines it.
+        out.push(sheetRow(person, shift, sh, list.length ? `${person.id}|${day}|sheet` : `${person.id}|${day}`))
+        if (!list.length) continue
+      }
 
       if (!list.length) {
         if (lv) { out.push({ ...base, kind: 'leave', detail: (lv.leave_type ?? 'leave').replace(/_/g, ' '), prefill: {} }); continue }
@@ -304,6 +326,15 @@ export function buildAttentionRows({ people, shifts, punches, leaves, marks, app
       out.push({ ...base, kind: 'done', detail: notes.join(' · '), prefill: {} })
     }
   }
+  // Waiting timesheets for earlier days, so HR sees them whichever dates are picked.
+  if (allWaitingSheets) {
+    const byId = new Map(people.map(p => [p.id, p]))
+    for (const r of sheets) {
+      const person = byId.get(r.employee_id)
+      if (r.status !== 'waiting' || usedSheets.has(r.id) || !person || r.work_date > today.date) continue
+      out.push(sheetRow(person, person.shift_template_id ? shifts.get(person.shift_template_id) ?? null : null, r, `${person.id}|${r.work_date}|sheet`))
+    }
+  }
   return out
 }
 
@@ -325,6 +356,7 @@ export type AttentionData = {
   people: Person[]; shifts: Map<string, AttentionShift>; punches: Punch[]; leaves: Leave[]; marks: Mark[]
   approvals: Approval[]; sent: Sent[]; reminders: Map<string, ReminderRow>; remindersReady: boolean
   claims: LateClaim[]
+  sheets: SheetReq[]
   settings: ReminderSettings | null
 }
 
@@ -347,8 +379,10 @@ export async function loadAttentionData(
   const apQ = () => { let q = supabase.from('attendance_approvals').select('id, employee_id, day, in_punch_id, worker_time, worker_reason, status, approved_time').eq('company_id', companyId).gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
   // Claims from the start of the month too, so "nth claim this month" is right.
   const claimQ = () => { let q = supabase.from('late_in_claims').select('id, employee_id, day, in_punch_id, tapped_at, shift_start, claimed_time, reason, status, evidence').eq('company_id', companyId).gte('day', `${from.slice(0, 7)}-01`).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
+  // Waiting timesheets from the last 2 months (shown whichever dates are picked), and any in these dates.
+  const sheetQ = () => { let q = supabase.from('timesheet_requests' as never).select('id, employee_id, work_date, time_in, time_out, reason, status').eq('company_id', companyId).eq('status', 'waiting').gte('work_date', addDays(from < addDays(to, -62) ? from : addDays(to, -62), 0)).lte('work_date', to); if (one) q = q.eq('employee_id', one); return q }
   const sentQ = () => { let q = supabase.from('clock_reminders_sent').select('employee_id, day, kind, sent_at, phones, delivered').eq('company_id', companyId).gte('day', from).lte('day', to); if (one) q = q.eq('employee_id', one); return q }
-  const [emp, sh, pu, lv, off, ap, rem, se, st, cl] = await Promise.all([
+  const [emp, sh, pu, lv, off, ap, rem, se, st, cl, ts] = await Promise.all([
     fetchAll<Person>((a, b) => people().order('id').range(a, b)),
     supabase.from('employee_shift_templates').select(SHIFT_COLS).eq('company_id', companyId),
     fetchAll<Punch>(punchQ),
@@ -359,6 +393,7 @@ export async function loadAttentionData(
     fetchAll<Sent>((a, b) => sentQ().range(a, b)),
     supabase.from('clock_reminder_settings').select('enabled, first_after_min, second_after_min, still_after_min, repeat_min, close_at_midnight').eq('company_id', companyId).maybeSingle(),
     fetchAll<LateClaim>((a, b) => claimQ().range(a, b)),
+    fetchAll<SheetReq>((a, b) => sheetQ().order('id').range(a, b)),
   ])
   const error = emp.error || sh.error?.message || pu.error || lv.error || off.error || null
   const scope = opts?.scope ?? null
@@ -374,6 +409,7 @@ export async function loadAttentionData(
     reminders: rem.error ? new Map() : new Map(((rem.data ?? []) as ReminderRow[]).map(r => [r.employee_id, r])),
     remindersReady: !rem.error,
     claims: cl.error ? [] : cl.data.filter(c => c.day >= from),
+    sheets: ts.error ? [] : ts.data,
     settings: st.error ? null : ((st.data as ReminderSettings | null) ?? { enabled: false, first_after_min: 15, second_after_min: 60, still_after_min: 15, repeat_min: 60, close_at_midnight: false }),
   }
 }
@@ -444,6 +480,7 @@ export function NeedsAttention({
   const [remindersReady, setRemindersReady] = useState(false)
   const [approvals, setApprovals] = useState<Approval[]>([])
   const [claims, setClaims] = useState<LateClaim[]>([])
+  const [sheets, setSheets] = useState<SheetReq[]>([])
   const [settings, setSettings] = useState<ReminderSettings | null>(null)
   const [todayCount, setTodayCount] = useState<number | null>(null)
 
@@ -463,6 +500,7 @@ export function NeedsAttention({
     setMarks(d.marks)
     setApprovals(d.approvals)
     setClaims(d.claims)
+    setSheets(d.sheets)
     setReminders(d.reminders)
     setRemindersReady(d.remindersReady)
     setSent(d.sent)
@@ -479,9 +517,9 @@ export function NeedsAttention({
     return () => window.clearInterval(timer)
   }, [load])
 
-  const rows = useMemo<Row[]>(() => buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, claims, from, to, today, timeZone }),
+  const rows = useMemo<Row[]>(() => buildAttentionRows({ people, shifts, punches, leaves, marks, approvals, sent, reminders, remindersReady, claims, sheets, allWaitingSheets: !fixedRange, from, to, today, timeZone }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [people, shifts, punches, leaves, marks, approvals, claims, sent, reminders, remindersReady, from, to, today.date, today.minutes, timeZone])
+    [people, shifts, punches, leaves, marks, approvals, claims, sheets, sent, reminders, remindersReady, from, to, today.date, today.minutes, timeZone, fixedRange])
 
   // The tab's number: what needs fixing today (whatever dates are being looked at).
   useEffect(() => {
@@ -539,6 +577,17 @@ export function NeedsAttention({
     setBusy(null)
     if (e) { setError(e.message); return }
     if (ok) void syncPayslipForDay(supabase, companyId, c.employee_id, c.day)
+    await load()
+  }
+
+  async function decideSheet(r: SheetReq, ok: boolean) {
+    if (!ok && !window.confirm('Decline this timesheet? The day stays without clock records.')) return
+    setBusy(r.id)
+    const supabase = createClient()
+    const { error: e } = await supabase.rpc('hr_decide_timesheet' as never, { p_request_id: r.id, p_approve: ok, p_note: null } as never)
+    setBusy(null)
+    if (e) { setError(e.message.includes('NOT_ALLOWED') ? 'Only HR can approve timesheets.' : e.message); return }
+    if (ok) void syncPayslipForDay(supabase, companyId, r.employee_id, r.work_date)
     await load()
   }
 
@@ -670,6 +719,12 @@ export function NeedsAttention({
                           <>
                             <button type="button" className="h-6 px-2 rounded-md bg-emerald-600 text-white text-[10.5px] font-semibold disabled:opacity-50 whitespace-nowrap" disabled={busy === r.claim.id} onClick={() => void decideClaim(r.claim!, true)}>Approve {hhmm(r.claim.claimed_time)}</button>
                             <button type="button" className={btn} disabled={busy === r.claim.id} onClick={() => void decideClaim(r.claim!, false)}>Decline</button>
+                          </>
+                        )}
+                        {r.kind === 'sheet' && r.sheet && (
+                          <>
+                            <button type="button" className="h-6 px-2 rounded-md bg-emerald-600 text-white text-[10.5px] font-semibold disabled:opacity-50 whitespace-nowrap" disabled={busy === r.sheet.id} onClick={() => void decideSheet(r.sheet!, true)}>Approve {t(r.sheet.time_in)}–{t(r.sheet.time_out)}</button>
+                            <button type="button" className={btn} disabled={busy === r.sheet.id} onClick={() => void decideSheet(r.sheet!, false)}>Decline</button>
                           </>
                         )}
                         {(r.kind === 'still_in' || r.kind === 'no_out') && (

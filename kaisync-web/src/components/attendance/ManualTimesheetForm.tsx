@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { syncPayslipForDay } from '@/lib/payroll-attendance-sync'
 import { manualTimesheetIsOvernight, submitManualTimesheet } from '@/lib/manual-timesheet'
@@ -17,7 +17,8 @@ type Props = {
   employeeId?: string
   employees?: TimesheetEmployee[]
   sessionToken?: string | null
-  onSaved: (workDate: string) => void
+  /** waiting: a worker's own timesheet was sent to HR and does not count yet. */
+  onSaved: (workDate: string, waiting?: boolean) => void
 }
 
 export function ManualTimesheetForm({
@@ -37,6 +38,9 @@ export function ManualTimesheetForm({
   const [saved, setSaved] = useState<string | null>(null)
 
   const targetId = employees ? pickedId : (employeeId ?? '')
+  // The worker's own form (no employee list): their timesheets go to HR first.
+  const own = !employees
+  const [listKey, setListKey] = useState(0)
 
   async function save() {
     setBusy(true)
@@ -57,8 +61,16 @@ export function ManualTimesheetForm({
       setError(result.message)
       return
     }
-    setSaved(`Saved ${workDate}, ${timeIn} to ${timeOut}${manualTimesheetIsOvernight(timeIn, timeOut) ? ' the next day' : ''}.`)
+    const when = `${workDate}, ${timeIn} to ${timeOut}${manualTimesheetIsOvernight(timeIn, timeOut) ? ' the next day' : ''}`
     setNotes('')
+    if (result.waiting) {
+      // Sent to HR: nothing changes in attendance or pay until HR approves it.
+      setSaved(`Sent to HR for approval: ${when}. It counts once HR approves it.`)
+      setListKey(k => k + 1)
+      onSaved(workDate, true)
+      return
+    }
+    setSaved(`Saved ${when}.`)
     // Pay follows attendance: refresh this person's pending payslip for that month (keeps HR's edits).
     void syncPayslipForDay(supabase, companyId, targetId, workDate)
     onSaved(workDate)
@@ -70,9 +82,11 @@ export function ManualTimesheetForm({
       onSubmit={e => { e.preventDefault(); void save() }}
     >
       <div>
-        <p className="text-[13px] font-semibold text-text-primary">Add timesheet</p>
+        <p className="text-[13px] font-semibold text-text-primary">{own ? 'Forgot to clock in?' : 'Add timesheet'}</p>
         <p className="text-[12px] text-text-secondary">
-          Enter a date with a time in and time out. The day is added to attendance and payroll.
+          {own
+            ? 'Enter the day you worked with your time in and time out, and say why you could not clock in. It goes to HR and counts once HR approves it. '
+            : 'Enter a date with a time in and time out. The day is added to attendance and payroll. '}
           For a night shift, enter the date it started; a time out earlier than the time in ends the next day.
         </p>
       </div>
@@ -122,11 +136,12 @@ export function ManualTimesheetForm({
           />
         </label>
         <label className="flex flex-col gap-1 text-[11px] text-text-secondary flex-1 min-w-[160px]">
-          Note
+          {own ? 'Reason' : 'Note'}
           <input
             value={notes}
             onChange={e => setNotes(e.target.value)}
-            placeholder="Optional"
+            placeholder={own ? 'Why you could not clock in' : 'Optional'}
+            maxLength={400}
             className="h-9 px-2 border border-border rounded text-[13px] bg-background text-text-primary"
           />
         </label>
@@ -135,7 +150,7 @@ export function ManualTimesheetForm({
           disabled={busy}
           className="h-9 px-3 rounded-lg bg-primary text-white text-[13px] font-medium disabled:opacity-50"
         >
-          {busy ? 'Saving…' : 'Save day'}
+          {busy ? 'Saving…' : own ? 'Send to HR' : 'Save day'}
         </button>
       </div>
       {manualTimesheetIsOvernight(timeIn, timeOut) && (
@@ -143,6 +158,46 @@ export function ManualTimesheetForm({
       )}
       {error && <p className="text-[12px] text-error">{error}</p>}
       {saved && <p className="text-[12px] text-text-primary">{saved}</p>}
+      {own && employeeId && <MyTimesheetRequests key={listKey} companyId={companyId} employeeId={employeeId} sessionToken={sessionToken ?? null} />}
     </form>
+  )
+}
+
+type MyRequest = { id: string; work_date: string; time_in: string; time_out: string; reason: string | null; status: string; hr_note: string | null }
+const REQ_STATUS: Record<string, { label: string; cls: string }> = {
+  waiting: { label: 'Waiting for HR', cls: 'text-amber-700' },
+  approved: { label: 'Approved', cls: 'text-emerald-700' },
+  declined: { label: 'Declined', cls: 'text-red-700' },
+}
+const hm = (iso: string) => new Date(iso).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', hour12: false })
+
+/** The worker's own timesheets sent to HR in the last 60 days, with HR's answer. */
+function MyTimesheetRequests({ companyId, employeeId, sessionToken }: { companyId: string; employeeId: string; sessionToken: string | null }) {
+  const [rows, setRows] = useState<MyRequest[] | null>(null)
+  useEffect(() => {
+    let alive = true
+    createClient().rpc('employee_timesheet_requests' as never, {
+      p_company_id: companyId, p_employee_id: employeeId, p_session_token: sessionToken,
+    } as never).then(({ data, error }) => { if (alive) setRows(error ? [] : ((data ?? []) as MyRequest[])) })
+    return () => { alive = false }
+  }, [companyId, employeeId, sessionToken])
+  if (!rows || rows.length === 0) return null
+  return (
+    <div className="pt-1">
+      <p className="text-[12px] font-semibold text-text-primary mb-1">Sent to HR</p>
+      <table className="w-full text-[12px]">
+        <tbody>
+          {rows.map(r => (
+            <tr key={r.id} className="border-t border-divider">
+              <td className="py-1 pr-2 whitespace-nowrap">{r.work_date}</td>
+              <td className="py-1 pr-2 whitespace-nowrap">{hm(r.time_in)}–{hm(r.time_out)}</td>
+              <td className={`py-1 font-medium ${REQ_STATUS[r.status]?.cls ?? ''}`}>
+                {REQ_STATUS[r.status]?.label ?? r.status}{r.hr_note ? ` · ${r.hr_note}` : ''}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
