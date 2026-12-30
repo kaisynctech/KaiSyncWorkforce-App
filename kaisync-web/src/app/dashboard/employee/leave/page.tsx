@@ -1,5 +1,6 @@
 'use client'
 
+import { EMPTY_PARENTAL, isParentalLeave, ParentalLeaveFields, parentalReason, type ParentalDetails } from '@/components/leave/ParentalLeaveFields'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
@@ -136,6 +137,7 @@ export default function EmployeeLeavePage() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [reason, setReason] = useState('')
+  const [parental, setParental] = useState<ParentalDetails>(EMPTY_PARENTAL)
   const [viewTab, setViewTab] = useState<'requests' | 'balances'>('requests')
   const [statusTabId, setStatusTabId] = useState<string>(TAB_ALL.id)
   const [typeFilter, setTypeFilter] = useState('')
@@ -238,6 +240,10 @@ export default function EmployeeLeavePage() {
       setFormError('End date cannot be before start date.')
       return
     }
+    if (isParentalLeave(leaveType) && !parental.childDate) {
+      setFormError('Give the date the child was born or adopted (or is expected).')
+      return
+    }
     if (calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType) === 0) {
       setFormError('These dates are not your work days or are public holidays. Choose working days.')
       return
@@ -285,7 +291,7 @@ export default function EmployeeLeavePage() {
         p_start_date: startDate,
         p_end_date: endDate,
         p_total_days: totalDays,
-        p_reason: reason || null,
+        p_reason: (isParentalLeave(leaveType) ? parentalReason(parental, reason) : reason) || null,
         p_attachment_url: attachmentUrl,
         p_session_token: tok,
       })
@@ -298,7 +304,7 @@ export default function EmployeeLeavePage() {
         p_start_date: startDate,
         p_end_date: endDate,
         p_total_days: totalDays,
-        p_reason: reason || null,
+        p_reason: (isParentalLeave(leaveType) ? parentalReason(parental, reason) : reason) || null,
         p_attachment_url: attachmentUrl,
         p_session_token: tok,
       })
@@ -649,6 +655,7 @@ export default function EmployeeLeavePage() {
                     <option key={t.key} value={t.key}>{t.label}</option>
                   ))}
                 </select>
+                {isParentalLeave(leaveType) && <div className="mt-2"><ParentalLeaveFields value={parental} onChange={setParental} /></div>}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1.5">

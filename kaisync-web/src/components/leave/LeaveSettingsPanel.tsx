@@ -366,14 +366,14 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
 
       <div className={card}>
         <div className={head}>
-          <p className="text-[13px] font-semibold text-text-primary">Maternity leave pay</p>
-          <p className="text-[12px] text-text-secondary">The law gives maternity leave but does not make the company pay it; an employee who is not paid can claim from UIF.</p>
+          <p className="text-[13px] font-semibold text-text-primary">Parental leave pay</p>
+          <p className="text-[12px] text-text-secondary">Parental leave replaced maternity and paternity leave (Constitutional Court, October 2025): the parents share 4 months and 10 days. The law does not make the company pay it; an employee who is not paid can claim from UIF.</p>
         </div>
         <div className="p-4 flex flex-wrap gap-3">
           <label className={radio(maternityPaid)}><input type="radio" checked={maternityPaid} onChange={() => setMaternityPaid(true)} className="mt-1" />
-            <span><span className="block text-[13px] font-semibold">Paid by the company</span><span className="text-[11px] text-text-secondary">Payroll pays maternity leave days</span></span></label>
+            <span><span className="block text-[13px] font-semibold">Paid by the company</span><span className="text-[11px] text-text-secondary">Payroll pays parental leave days</span></span></label>
           <label className={radio(!maternityPaid)}><input type="radio" checked={!maternityPaid} onChange={() => setMaternityPaid(false)} className="mt-1" />
-            <span><span className="block text-[13px] font-semibold">Unpaid</span><span className="text-[11px] text-text-secondary">Payroll takes maternity leave days off as unpaid leave</span></span></label>
+            <span><span className="block text-[13px] font-semibold">Unpaid</span><span className="text-[11px] text-text-secondary">Payroll takes parental leave days off as unpaid leave</span></span></label>
         </div>
       </div>
 

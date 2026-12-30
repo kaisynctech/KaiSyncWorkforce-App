@@ -7,13 +7,20 @@ export const LEAVE_TYPES = [
   // Sick leave: days per 3-year cycle on a 5-day week (BCEA s22: 6 weeks of work days).
   { key: 'Sick Leave', label: 'Sick Leave', annualDays: 30, color: '#22C55E', icon: 'local_hospital' },
   { key: 'Family Responsibility', label: 'Family Responsibility', annualDays: 3, color: '#A855F7', icon: 'family_restroom' },
-  { key: 'Maternity Leave', label: 'Maternity Leave', annualDays: 60, color: '#EC4899', icon: 'pregnant_woman' },
-  { key: 'Paternity Leave', label: 'Paternity Leave', annualDays: 10, color: '#0EA5E9', icon: 'child_friendly' },
+  // Parental leave (31 Dec 2026): replaces maternity and paternity leave (Constitutional Court, Van Wyk [2025] ZACC 20,
+  // 3 Oct 2025). The parents share 4 months and 10 days (130 calendar days), birth, adoptive and commissioning parents alike.
+  { key: 'Parental Leave', label: 'Parental Leave', annualDays: 130, color: '#EC4899', icon: 'child_friendly' },
   { key: 'Study Leave', label: 'Study Leave', annualDays: 5, color: '#F59E0B', icon: 'school' },
   { key: 'Unpaid Leave', label: 'Unpaid Leave', annualDays: 365, color: '#64748B', icon: 'money_off' },
 ] as const
 
 export const LEAVE_TYPE_KEYS = LEAVE_TYPES.map((t) => t.key)
+
+/** Old types (before Van Wyk): can't be applied for any more; old requests still show with them. */
+export const RETIRED_LEAVE_TYPES = ['Maternity Leave', 'Paternity Leave'] as const
+
+/** What the person applying needs to know about parental leave (BCEA s25 as read by the Constitutional Court). */
+export const PARENTAL_LEAVE_NOTE = 'Parents share 4 months and 10 days of parental leave between them, for a birth, an adoption or a surrogacy. A mother may not work for 6 weeks after the birth unless a doctor or midwife says she is fit. The company does not have to pay it; unpaid parental leave can be claimed from UIF.'
 
 export function getAnnualDays(leaveType: string): number {
   return LEAVE_TYPES.find((t) => t.key.toLowerCase() === leaveType.toLowerCase())?.annualDays ?? 0

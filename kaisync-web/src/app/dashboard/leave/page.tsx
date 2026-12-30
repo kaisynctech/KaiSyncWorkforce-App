@@ -1,6 +1,8 @@
 'use client'
 
 import { LeaveBalancesTable } from '@/components/leave/LeaveBalancesTable'
+import { LeaveCalendar } from '@/components/leave/LeaveCalendar'
+import { LeaveLiability } from '@/components/leave/LeaveLiability'
 import { LeaveSettingsPanel } from '@/components/leave/LeaveSettingsPanel'
 import { balanceKey as lbKey, loadLeaveBalances, type LeaveBalance } from '@/lib/leave-balances'
 import { useEffect, useRef, useState } from 'react'
@@ -116,7 +118,7 @@ export default function LeavePage() {
   const [leaveSettings, setLeaveSettings] = useState<LeaveSettingsMap>({})
   const [seesAll, setSeesAll] = useState(true)
   const [tab, setTab] = useState<Tab>('pending')
-  const [view, setView] = useState<'requests' | 'balances' | 'settings'>('requests')
+  const [view, setView] = useState<'requests' | 'calendar' | 'balances' | 'liability' | 'settings'>('requests')
   const [hrBalances, setHrBalances] = useState<Map<string, LeaveBalance> | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
@@ -374,10 +376,10 @@ export default function LeavePage() {
 
       {seesAll && companyId && (
         <div className="shrink-0 flex gap-1 px-4 pt-3">
-          {(['requests', 'balances', 'settings'] as const).map(v => (
+          {(['requests', 'calendar', 'balances', 'liability', 'settings'] as const).map(v => (
             <button key={v} type="button" onClick={() => setView(v)}
               className={`h-8 px-4 rounded text-[13px] font-medium ${view === v ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary border border-divider bg-surface'}`}>
-              {v === 'requests' ? 'Requests' : v === 'balances' ? 'Leave balances' : 'Settings'}
+              {v === 'requests' ? 'Requests' : v === 'calendar' ? 'Calendar' : v === 'balances' ? 'Leave balances' : v === 'liability' ? 'Liability' : 'Settings'}
             </button>
           ))}
         </div>
@@ -386,6 +388,18 @@ export default function LeavePage() {
       {view === 'balances' && seesAll && companyId && (
         <div className="flex-1 overflow-y-auto p-4">
           <LeaveBalancesTable companyId={companyId} />
+        </div>
+      )}
+
+      {view === 'calendar' && seesAll && companyId && (
+        <div className="flex-1 overflow-y-auto p-4">
+          <LeaveCalendar companyId={companyId} />
+        </div>
+      )}
+
+      {view === 'liability' && seesAll && companyId && (
+        <div className="flex-1 overflow-y-auto p-4">
+          <LeaveLiability companyId={companyId} />
         </div>
       )}
 

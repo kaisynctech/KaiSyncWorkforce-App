@@ -64,14 +64,14 @@ describe('mergeLeaveDaySettings', () => {
         'Annual Leave': 21,
         'Sick Leave': 30,
         'Family Responsibility': 3,
-        'Maternity Leave': 60,
-        'Paternity Leave': 10,
+        'Parental Leave': 130,
         'Study Leave': 5,
         'Unpaid Leave': 365,
       },
     )
     expect(merged.annual_leave_days).toBe(21)
     expect(merged.sick_leave_days).toBe(30)
+    expect(merged.parental_leave_days).toBe(130)
     expect(merged.notes).toBe('keep')
     expect(getCompanyAnnualDays('Annual Leave', merged)).toBe(21)
   })
@@ -83,8 +83,7 @@ describe('mergeLeaveDaySettings', () => {
         'Annual Leave': 15,
         'Sick Leave': 10,
         'Family Responsibility': 3,
-        'Maternity Leave': 60,
-        'Paternity Leave': 10,
+        'Parental Leave': 130,
         'Study Leave': 5,
         'Unpaid Leave': 365,
       },
@@ -96,8 +95,10 @@ describe('mergeLeaveDaySettings', () => {
 })
 
 describe('custom leave policies', () => {
-  it('rejects a duplicate of a standard type', () => {
+  it('rejects a duplicate of a standard type, and the retired maternity / paternity names (Van Wyk: parental leave)', () => {
     expect(leavePolicyNameError('annual leave', [])).toMatch(/standard leave type/)
+    expect(leavePolicyNameError('Maternity Leave', [])).toMatch(/standard leave type/)
+    expect(leavePolicyNameError('parental leave', [])).toMatch(/standard leave type/)
   })
 
   it('parses an additional policy', () => {

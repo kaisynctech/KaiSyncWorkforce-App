@@ -1,5 +1,6 @@
 'use client'
 
+import { EMPTY_PARENTAL, isParentalLeave, ParentalLeaveFields, parentalReason, type ParentalDetails } from '@/components/leave/ParentalLeaveFields'
 import { balanceKey, loadLeaveBalances, type LeaveBalance } from '@/lib/leave-balances'
 import { Suspense, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -42,6 +43,7 @@ function ApplyLeaveContent() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [reason, setReason] = useState('')
+  const [parental, setParental] = useState<ParentalDetails>(EMPTY_PARENTAL)
   const [error, setError] = useState<string | null>(null)
   const [isBusy, setIsBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -131,6 +133,10 @@ function ApplyLeaveContent() {
       setError('End date must be on or after start date.')
       return
     }
+    if (isParentalLeave(leaveType) && !parental.childDate) {
+      setError('Give the date the child was born or adopted (or is expected).')
+      return
+    }
     const totalDays = calcLeaveTotalDays(startDate, endDate, workDays, publicHolidays, leaveType)
     if (totalDays === 0) {
       setError("These dates are not this employee's work days or are public holidays. Choose working days.")
@@ -150,7 +156,7 @@ function ApplyLeaveContent() {
       half_day_end: false,
       total_days: totalDays,
       status: 'pending',
-      reason: reason.trim(),
+      reason: isParentalLeave(leaveType) ? parentalReason(parental, reason) : reason.trim(),
     })
 
     if (insertErr) {
@@ -217,6 +223,7 @@ function ApplyLeaveContent() {
             <option key={t.key} value={t.key}>{t.label}</option>
           ))}
         </FormSelect>
+        {isParentalLeave(leaveType) && <ParentalLeaveFields value={parental} onChange={setParental} />}
 
         <div className="bg-surface-elevated rounded-lg px-3 py-2 text-[13px] flex flex-wrap gap-x-4 gap-y-1">
           <span>

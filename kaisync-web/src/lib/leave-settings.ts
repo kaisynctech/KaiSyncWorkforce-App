@@ -8,7 +8,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getAnnualDays, LEAVE_TYPES, type LeaveSummary } from '@/lib/leave-policy'
+import { getAnnualDays, LEAVE_TYPES, RETIRED_LEAVE_TYPES, type LeaveSummary } from '@/lib/leave-policy'
 
 export type LeaveSettingsMap = Record<string, unknown>
 
@@ -21,8 +21,7 @@ const SETTINGS_KEYS_BY_TYPE: Record<string, string[]> = {
     'family_responsibility',
     'Family Responsibility',
   ],
-  'Maternity Leave': ['maternity_leave_days', 'maternity_leave', 'Maternity Leave'],
-  'Paternity Leave': ['paternity_leave_days', 'paternity_leave', 'Paternity Leave'],
+  'Parental Leave': ['parental_leave_days', 'parental_leave', 'Parental Leave'],
   'Study Leave': ['study_leave_days', 'study_leave', 'Study Leave'],
   'Unpaid Leave': ['unpaid_leave_days', 'unpaid_leave', 'Unpaid Leave'],
 }
@@ -58,7 +57,7 @@ export type CustomLeaveType = {
 
 function isBuiltInLeaveType(name: string): boolean {
   const needle = name.trim().toLowerCase()
-  return LEAVE_TYPES.some(t => t.key.toLowerCase() === needle)
+  return LEAVE_TYPES.some(t => t.key.toLowerCase() === needle) || RETIRED_LEAVE_TYPES.some(t => t.toLowerCase() === needle)
 }
 
 /** Display name for an additional company leave policy. */

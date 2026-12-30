@@ -11,6 +11,7 @@ import type {
   CompletedJobRow, SalaryScheduleRow, JobsResult, LateRow, MoneyResult, PayrollResult, PeopleResult, RegisterRow,
 } from '@/lib/insights/types'
 
+import { LEAVE_REPORTS } from './leave-reports'
 export type ReportFilters = { from: string; to: string; branch: string; department: string }
 export type ReportOutput = { kpis?: PdfKpi[]; tables: TableSpec<any>[]; options?: { branches: string[]; departments: string[] } } // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -18,7 +19,7 @@ export type ReportDef = {
   key: string
   title: string
   description: string
-  section: 'People' | 'Jobs' | 'Money' | 'Payroll'
+  section: 'People' | 'Leave' | 'Jobs' | 'Money' | 'Payroll'
   icon: string
   /** Uses the site and department filters. */
   org?: boolean
@@ -421,4 +422,6 @@ export const REPORTS: ReportDef[] = [
   },
 ]
 
-export const SECTION_ORDER: ReportDef['section'][] = ['People', 'Jobs', 'Money', 'Payroll']
+REPORTS.push(...LEAVE_REPORTS)
+
+export const SECTION_ORDER: ReportDef['section'][] = ['People', 'Leave', 'Jobs', 'Money', 'Payroll']

@@ -5,7 +5,7 @@ import { useExporter } from '@/components/insights/InsightsContext'
 import { REPORTS, SECTION_ORDER } from '@/components/insights/reports'
 
 const SECTION_LABEL: Record<string, string> = {
-  People: 'People & attendance', Jobs: 'Jobs & operations', Money: 'Sales & money', Payroll: 'Payroll',
+  People: 'People & attendance', Leave: 'Leave', Jobs: 'Jobs & operations', Money: 'Sales & money', Payroll: 'Payroll',
 }
 
 const MORE = [
