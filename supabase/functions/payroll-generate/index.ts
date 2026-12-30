@@ -160,7 +160,8 @@ function dailyRateOf(emp?: EmployeeDeductionFields | null): number {
   return Number(emp?.hourly_rate ?? 0) * hours
 }
 
-/** Maternity leave counts as unpaid leave when the company does not pay it (Leave settings). */
+/** Parental leave (and the old maternity leave) counts as unpaid leave when the company does not pay it (Leave settings).
+ *  Parental leave replaced maternity and paternity leave (Van Wyk [2025] ZACC 20), v15 31 Dec 2026. */
 async function loadMaternityPaid(admin: SupabaseClient, companyId: string): Promise<boolean> {
   const { data } = await admin.from('company_settings').select('leave_settings').eq('company_id', companyId).maybeSingle()
   const ls = (data as { leave_settings?: Record<string, unknown> | null } | null)?.leave_settings ?? null
@@ -169,7 +170,7 @@ async function loadMaternityPaid(admin: SupabaseClient, companyId: string): Prom
 
 function payrollLeaveType(leaveType: string | null, maternityPaid: boolean): string {
   const t = leaveType ?? 'Annual Leave'
-  return !maternityPaid && /maternity/i.test(t) ? 'Unpaid Leave' : t
+  return !maternityPaid && /maternity|parental/i.test(t) ? 'Unpaid Leave' : t
 }
 
 /**
