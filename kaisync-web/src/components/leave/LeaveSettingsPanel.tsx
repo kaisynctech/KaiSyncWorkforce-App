@@ -312,7 +312,7 @@ export function LeaveSettingsPanel({ companyId, companyName: nameProp }: { compa
             {types.map((t, i) => (
               <tr key={t.key} className="border-b border-divider last:border-0">
                 <td className="px-4 py-1.5 text-[13px] font-medium text-text-primary">{t.label}
-                  {!t.custom && <span className="ml-2 text-[11px] text-text-secondary font-normal">default {LEAVE_TYPES.find(x => x.key === t.key)?.annualDays}{t.key === 'Sick Leave' ? ' per 3 years' : ' a year'}</span>}</td>
+                  {!t.custom && <span className="ml-2 text-[11px] text-text-secondary font-normal">default {LEAVE_TYPES.find(x => x.key === t.key)?.annualDays}{t.key === 'Sick Leave' ? ' per 3 years' : t.key === 'Parental Leave' ? ' calendar days per child, shared by the parents' : ' a year'}</span>}</td>
                 <td className="px-4 py-1.5 text-right">
                   <input type="number" min="0" max="366" step="1" value={t.days} className={`${box} w-20 text-right`}
                     onChange={e => setTypes(types.map((x, j) => (j === i ? { ...x, days: e.target.value } : x)))} />
