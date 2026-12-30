@@ -21,4 +21,14 @@ describe('slipFigures: final pay', () => {
     expect(f.unconfirmed).toEqual([])
     expect(f.problems).toEqual([])
   })
+  it('puts back pay for this tax year on 3601', () => {
+    const f = slipFigures({
+      id: 'y', employee_id: 'e', status: 'approved', period_start: '2026-12-01',
+      gross_pay: 29800, paye_amount: 4645, uif_employee: 177.12, uif_employer: 177.12, sdl_amount: 0, eti_amount: 0,
+      earnings_breakdown: [{ label: 'Regular Earnings', amount: 28300 }, { label: 'Back pay (Jul–Nov 2026)', amount: 1500 }],
+      deductions_breakdown: [],
+    }, DEFAULT_SARS_CODES)
+    expect(f.codes['3601']).toBe(29800)
+    expect(f.unconfirmed).toEqual([])
+  })
 })

@@ -6,6 +6,7 @@
  */
 import { calculateMonthlyPaye, type PayeAllowances, type TaxYearTable } from './sars-paye'
 import { annualPayments } from './final-pay'
+import { backPayOf, payeWithBackPay } from './back-pay'
 import { payeBaseWith, uifBaseWith, type PayItems } from './pay-items'
 import { autoUif, taxablePay } from './slip-tax'
 
@@ -41,8 +42,8 @@ function payeFor(i: RetaxInput, earnings: ExtraLine[]) {
   const gross = cents(i.regular + i.overtime + i.bonus + i.incentive + i.refund + sum(earnings))
   const taxable = taxablePay(gross, i.unpaidLeave)
   const base = payeBaseWith(taxable, i.payItems)
-  const bonus = Math.min(annualPayments(i.bonus, earnings), base)
-  const paye = calculateMonthlyPaye(base - bonus, i.dateOfBirth, null, i.allowances, { table: i.table, bonus })
+  const paye = payeWithBackPay(base, annualPayments(i.bonus, earnings), backPayOf(earnings),
+    (pay, bonus) => calculateMonthlyPaye(pay, i.dateOfBirth, null, i.allowances, { table: i.table, bonus }))
   return { gross, taxable, paye }
 }
 

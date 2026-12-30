@@ -31,6 +31,7 @@ import { calendarMonthBounds } from '../_shared/payroll/period.ts'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } from '../_shared/payroll/sars-paye.ts'
 import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/payroll/slip-tax.ts'
 import { annualPayments, onPayrollForMonth } from '../_shared/payroll/final-pay.ts'
+import { backPayOf, payeWithBackPay, withoutOneMonthLines } from '../_shared/payroll/back-pay.ts'
 import { sundayHolidaySettingsFrom, type SundayHolidayCompanySettings, type SundayHolidayOverride, type SundayHolidayStored } from '../_shared/payroll/sunday-holiday.ts'
 import {
   DEFAULT_PAY_ITEM_RATES, buildPayItems, commissionItem, isPayItemLine, mergePayItemLines, oneOffItem, parsePayItems, payeBaseWith, uifBaseWith, withTotals,
@@ -336,24 +337,27 @@ function payeFromCurrentTables(
   // paid out when someone leaves (30 Dec 2026, SARS code 3605).
   const annual = annualPayments(typed.bonus, extraEarnings)
   const annualSaved = annualPayments(typed.bonus, typed.saved.extraEarnings ?? [])
-  const bonus = Math.min(annual, payeBase)
-  const sarsPaye = calculateMonthlyPaye(payeBase - bonus, dateOfBirth, null, allowances, { table, bonus })
+  // Back pay (30 Dec 2026): left out of the monthly pay; the tax worked out with it (SARS method) is added.
+  const backPay = backPayOf(extraEarnings)
+  const backPaySaved = backPayOf(typed.saved.extraEarnings ?? [])
+  const sars = (pay: number, bonus: number) => calculateMonthlyPaye(pay, dateOfBirth, null, allowances, { table, bonus })
+  const sarsPaye = payeWithBackPay(payeBase, annual, backPay, sars)
   // Automatic PAYE figures (old flat 18%, the plain tables without pension/medical aid that the
   // payslip page filled in before W5, or the bonus taxed as monthly pay before 10 Dec 2026) are
   // replaced; a PAYE a person typed is kept.
   const plainTables = calculateMonthlyPaye(gross, dateOfBirth, null, undefined, { table })
   const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, allowances, { table })
   // Figures worked out on gross before 23 Dec 2026 (unpaid leave not taken off) are automatic too.
-  const sarsOnGross = calculateMonthlyPaye(gross - Math.min(annual, gross), dateOfBirth, null, allowances, { table, bonus: Math.min(annual, gross) })
+  const sarsOnGross = payeWithBackPay(gross, annual, backPay, sars)
   // And figures worked out on the pay before the unpaid leave line followed a leave change.
   const prevTaxable = taxablePay(gross, typed.unpaidLeave)
-  const sarsOnPrevious = calculateMonthlyPaye(prevTaxable - Math.min(annual, prevTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(annual, prevTaxable) })
+  const sarsOnPrevious = payeWithBackPay(prevTaxable, annual, backPay, sars)
   // And the PAYE the saved lines had before overtime / Sunday and public holiday pay changed here (23 Dec 2026).
   const savedTaxable = taxablePay(typed.gross, typed.unpaidLeave)
-  const sarsOnSaved = calculateMonthlyPaye(savedTaxable - Math.min(annualSaved, savedTaxable), dateOfBirth, null, allowances, { table, bonus: Math.min(annualSaved, savedTaxable) })
+  const sarsOnSaved = payeWithBackPay(savedTaxable, annualSaved, backPaySaved, sars)
   // And the PAYE the saved lines had with the pay items they were made with (23 Dec 2026).
   const savedPayeBase = payeBaseWith(savedTaxable, opts?.previousPayItems ?? null)
-  const sarsOnSavedItems = calculateMonthlyPaye(savedPayeBase - Math.min(annualSaved, savedPayeBase), dateOfBirth, null, allowances, { table, bonus: Math.min(annualSaved, savedPayeBase) })
+  const sarsOnSavedItems = payeWithBackPay(savedPayeBase, annualSaved, backPaySaved, sars)
   const automatic = Boolean(opts?.forceAutoPaye) || Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
     || Math.abs(typed.paye - bonusAsMonthly) < 0.05 || Math.abs(typed.paye - sarsOnGross) < 0.05 || Math.abs(typed.paye - sarsPaye) < 0.05
     || Math.abs(typed.paye - sarsOnPrevious) < 0.05 || Math.abs(typed.paye - sarsOnSaved) < 0.05 || Math.abs(typed.paye - sarsOnSavedItems) < 0.05
@@ -1175,6 +1179,8 @@ async function handleGenerate(
         ...priorSlip.payslip_lines,
         overtime: 0, bonus: 0, refund: 0, unpaidLeave: 0, unpaidLeaveDays: 0,
         unpaidAbsenceDates: [], overtimeLateOffsetDates: [], overtimeOwn: null,
+        // Back pay and final pay are for one month only (30 Dec 2026).
+        extraEarnings: withoutOneMonthLines((priorSlip.payslip_lines as { extraEarnings?: { id?: string; label?: string; amount?: number }[] }).extraEarnings),
       }
       carried = payeFromCurrentTables(totalsFromLines(fresh, companyId, raw), workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, null).amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
         uifRatePercent: settings.uif_rate_percent,

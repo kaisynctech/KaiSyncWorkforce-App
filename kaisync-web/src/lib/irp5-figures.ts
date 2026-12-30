@@ -91,6 +91,8 @@ export function slipFigures(slip: Irp5Slip, codes: SarsCodeSettings): SlipFigure
     // Final pay (30 Dec 2026): leave paid out is an annual payment (3605); notice pay is normal income (3601).
     if (/^leave paid out\b/i.test(l.label)) { add('3605', l.amount); continue }
     if (/^notice pay\b/i.test(l.label)) { add('3601', l.amount); continue }
+    // Back pay for months in this tax year is salary (3601); earlier years need a directive and are not on payslips.
+    if (/^back pay\b/i.test(l.label)) { add('3601', l.amount); continue }
     if (/^incentive pay$/i.test(l.label)) { add(codes.incentive, l.amount); continue }
     if (/^refund$/i.test(l.label)) { add(codes.refund, l.amount); continue }
     if (/^commission\b/i.test(l.label)) { add('3606', l.amount); continue }
