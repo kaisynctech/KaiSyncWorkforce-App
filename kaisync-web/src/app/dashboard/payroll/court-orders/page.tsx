@@ -62,7 +62,7 @@ export default function PayrollCourtOrdersPage() {
   const th = 'text-left px-2 py-1.5 text-[11.5px] font-semibold text-text-primary bg-primary/10 whitespace-nowrap'
   const td = 'px-2 py-1.5 text-[12.5px] border-b border-divider align-top'
   const total = (k: 'deducted' | 'commission' | 'payOver') => (rows ?? []).reduce((t, r) => t + r[k], 0)
-  const notApproved = (rows ?? []).filter(r => r.status === 'pending').length
+  const notApproved = new Set((rows ?? []).filter(r => r.status === 'pending').map(r => r.slipId)).size
 
   return (
     <div className="h-full flex flex-col">
