@@ -7,8 +7,13 @@
  * - 3136 business phone (mandatory) = the company contact number; 3144-3151 = where the person works = the company
  *   address; 3211-3217 + 3285 = home address; postal address "same as home" (3279 N, 3288 1).
  * - 3195 / 3220 = N on an IRP5 (KaiSync has no voluntary over-deduction or fixed-rate taxation); not on an IT3(a).
- * - 3026 ETI = N when the employer's industry may claim ETI (SIC7 not in Appendix D); left out otherwise. A
- *   certificate with ETI (4118) stops the file: monthly ETI records are not built yet.
+ * - 3026 ETI = N when the employer's industry may claim ETI (SIC7 not in Appendix D); left out otherwise.
+ * - ETI (31 Dec 2026, BRS section 3(o) and the ETI fields): when the person qualified in any month of the year, 3026 = Y
+ *   and one group per month, March to February, goes at the end of the certificate: 7006 month, 7005 cycle (0 = did not
+ *   qualify that month, 1 = first 12 months, 2 = second), 7007 hours (at most 160), 7002 pay, 7003 minimum wage and 7008
+ *   wage paid (both per hour), 7004 ETI. A month that did not qualify is reported with zeros. 4118 must equal the 7004
+ *   total. The figures are the ones the payslip calculation used (payment_approvals.eti_*). Special Economic Zone ETI
+ *   (7009) is not built: a company in a zone gets a problem instead of a guessed file.
  * - 4141 / 4142 are written (0.00 if nothing) when the UIF / SDL reference is completed; 4116 (0.00 if nothing)
  *   when there is medical aid (4005); 4120 = 0.00 for people 65+ with medical aid (KaiSync's PAYE gives no
  *   additional medical expenses credit).
@@ -33,6 +38,42 @@ export type FileCert = {
 export type FileEmployer = { trading_name: string; paye_reference: string; sdl_reference: string; uif_reference: string; sdlRegistered: boolean; details: SarsDetails }
 export type FileContact = { phone?: string | null; tax_directive_number?: string | null }
 export type FileIssue = { who: string; text: string }
+/** A payslip's ETI figures (approved or paid payslips only count). */
+export type FileEtiSlip = {
+  employee_id: string; status: string; period_end: string; eti_amount: number | string | null; eti_month: number | null
+  eti_remuneration: number | string | null; eti_hours: number | string | null; eti_wage_rate: number | string | null; eti_min_wage: number | string | null
+}
+export type EtiMonth = { month: string; cycle: 0 | 1 | 2; hours: number; pay: number; minWage: number; wage: number; eti: number }
+
+const r2 = (v: number) => Math.round(v * 100) / 100
+const num = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0 }
+/** ETI per month for one certificate: March to February, months outside the certificate or not qualifying are zeros. */
+export function etiMonths(taxYear: number, from: string, to: string, slips: FileEtiSlip[]): { months: EtiMonth[]; problems: string[] } {
+  const months: EtiMonth[] = [], problems: string[] = []
+  for (let i = 0; i < 12; i++) {
+    const y = i < 10 ? taxYear - 1 : taxYear, m = ((i + 2) % 12) + 1
+    const key = `${y}-${String(m).padStart(2, '0')}`
+    const mine = slips.filter(x => (x.status === 'approved' || x.status === 'paid') && x.period_end.slice(0, 7) === key && x.period_end >= from && x.period_end <= to)
+    const paying = mine.filter(x => num(x.eti_amount) > 0 && x.eti_month != null)
+    const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-ZA', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    if (!paying.length) { months.push({ month: String(m).padStart(2, '0'), cycle: 0, hours: 0, pay: 0, minWage: 0, wage: 0, eti: 0 }); continue }
+    if (paying.some(x => x.eti_remuneration == null || x.eti_hours == null || x.eti_wage_rate == null || x.eti_min_wage == null)) problems.push(`${name}: the payslip has ETI but not its ETI figures. Open the payslip and save it again.`)
+    const cycle: 1 | 2 = Math.max(...paying.map(x => Number(x.eti_month))) > 12 ? 2 : 1
+    const last = paying[paying.length - 1]
+    const row: EtiMonth = {
+      month: String(m).padStart(2, '0'), cycle,
+      hours: Math.min(160, Math.round(paying.reduce((t, x) => t + num(x.eti_hours), 0) * 10000) / 10000),
+      pay: r2(paying.reduce((t, x) => t + num(x.eti_remuneration), 0)),
+      minWage: r2(num(last.eti_min_wage)), wage: r2(num(last.eti_wage_rate)),
+      eti: r2(paying.reduce((t, x) => t + num(x.eti_amount), 0)),
+    }
+    if (row.hours <= 0 || row.pay <= 0 || row.wage <= 0) problems.push(`${name}: ETI needs hours, pay and the wage paid (all more than 0)`)
+    // BRS 7004: at most R1 500 a month in the first 12 months and R750 in the second (from the 2023 tax year).
+    if (row.eti > (cycle === 1 ? 1500 : 750) + 0.005) problems.push(`${name}: ETI of R${row.eti.toFixed(2)} is more than SARS allows for the month`)
+    months.push(row)
+  }
+  return { months, problems }
+}
 export type EasyFileOut = { text: string | null; fileName: string; problems: FileIssue[]; notes: FileIssue[]; certificates: number }
 
 /** A text value as SARS takes it: no commas, pipes, quotes or accents, no leading space, cut to the field length. */
@@ -94,6 +135,8 @@ export function buildEasyFile(o: {
   employer: FileEmployer; certificates: FileCert[]; contacts: Record<string, FileContact>
   /** People paid this tax year who have no issued certificate. */
   missing: string[]
+  /** Payslip ETI figures for the year, and whether the company is in a Special Economic Zone. */
+  eti?: { slips: FileEtiSlip[]; sez: boolean }
 }): EasyFileOut {
   const problems: FileIssue[] = [], notes: FileIssue[] = []
   const E = o.employer, D = E.details
@@ -184,7 +227,23 @@ export function buildEasyFile(o: {
     // Amounts: the register's codes, totals worked out again.
     const raw: Record<string, number> = {}
     for (const [code, v] of Object.entries(c.codes ?? {})) if (/^\d{4}$/.test(code) && Number(v) > 0) raw[code] = Number(v)
-    if (raw['4118']) err('This certificate has ETI (4118). KaiSync cannot build the monthly ETI part of the file yet.')
+    // ETI: one group per month when the person qualified in any month (31 Dec 2026).
+    const eti = c.employee_id ? etiMonths(c.tax_year, c.period_from, c.period_to, (o.eti?.slips ?? []).filter(x => x.employee_id === c.employee_id)) : { months: [], problems: [] }
+    const etiQualifies = eti.months.some(m => m.cycle > 0)
+    const etiPairs: Pair[] = []
+    if (etiQualifies || raw['4118']) {
+      if (!etiEmployer) err('ETI (4118) is on the certificate, but the company\'s industry (SIC7) may not claim ETI')
+      else if (o.eti?.sez) err('Special Economic Zone ETI is not in the file yet (code 7009). Contact KaiSync before filing.')
+      else if (c.cert_type !== 'IRP5') err('ETI can only be on an IRP5')
+      else {
+        for (const t of eti.problems) err(t)
+        const total = r2(eti.months.reduce((t, m) => t + m.eti, 0))
+        if (Math.abs(total - r2(raw['4118'] ?? 0)) > 0.005) err(`ETI on the certificate (4118, R${(raw['4118'] ?? 0).toFixed(2)}) is not the total of the months (R${total.toFixed(2)}). Re-issue the certificate.`)
+        // 6030 adds 7002, 7003, 7004 and 7008 too (BRS general rules).
+        for (const m of eti.months) amountTotal += m.pay + m.minWage + m.wage + m.eti
+        for (const m of eti.months) etiPairs.push(q('7006', m.month), n('7005', m.cycle), n('7007', m.hours.toFixed(4)), n('7002', m.pay.toFixed(2)), n('7003', m.minWage.toFixed(2)), n('7008', m.wage.toFixed(2)), n('7004', m.eti.toFixed(2)))
+      }
+    }
     const income = Object.keys(raw).filter(k => k >= '3601' && k <= '3999' && !['3696', '3697', '3698', '3699'].includes(k)).sort()
     const deductions = Object.keys(raw).filter(k => /^4(0|4|5)\d\d$/.test(k) && k !== '4497').sort()
     if (income.length > 20) err('More than 20 income codes')
@@ -196,6 +255,8 @@ export function buildEasyFile(o: {
     if (nonTax > 0) put('3696', nonTax)
     if (taxable > 0) put('3699', taxable)
     if (nonTax + taxable <= 0) err('No income on the certificate')
+    // BRS 4118: from the 2027 tax year ETI may not be more than 75% of the taxable income (3699).
+    if (raw['4118'] && c.tax_year >= 2027 && raw['4118'] > taxable * 0.75 + 0.005) err('ETI (4118) is more than 75% of the taxable income (3699)')
     let ded = 0
     for (const k of deductions) { const v = Math.floor(raw[k] + 1e-9); if (v <= 0) continue; put(k, v); ded += v }
     if (ded > 0) put('4497', ded)
@@ -209,6 +270,7 @@ export function buildEasyFile(o: {
     const medical = (raw['4005'] ?? 0) > 0
     if (medical) put('4116', raw['4116'] ?? 0)
     else if (raw['4116']) err('Medical tax credit (4116) without medical aid (4005)')
+    if (etiPairs.length) put('4118', raw['4118'] ?? 0) // ETI total; not part of 4149
     const age = /^\d{4}-\d{2}-\d{2}$/.test(dob) ? ageAtYearEnd(dob, o.taxYear) : null
     if (medical && age !== null && age >= 65) { put('4120', 0); note('65 or older with medical aid: 4120 is 0.00 (KaiSync PAYE gives no additional medical expenses credit)') }
     let total = isIrp5 ? tax['4102'] + tax['4115'] : 0, anyTax = isIrp5
@@ -295,7 +357,7 @@ export function buildEasyFile(o: {
 
     const pairs: Pair[] = [
       q('3010', c.certificate_number), q('3015', isIrp5 ? 'IRP5' : 'IT3(a)'), q('3020', nature), n('3025', c.tax_year),
-      ...(etiEmployer ? [q('3026', 'N')] : []),
+      ...(etiEmployer ? [q('3026', etiPairs.length ? 'Y' : 'N')] : []),
       q('3030', surname), q('3040', firstNames), q('3050', initials),
       ...idPairs, n('3080', ymd(dob)), ...(taxNo ? [n('3100', taxNo)] : []),
       q('3263', s(D.sic7)), ...(email ? [q('3125', email)] : []),
@@ -316,6 +378,7 @@ export function buildEasyFile(o: {
       ...dirPairs,
       ...bankPairs,
       ...amt,
+      ...etiPairs,
     ]
     lines.push(record(pairs))
   }

@@ -15,7 +15,7 @@ export type YearData = {
   opening: { people: OpeningPerson[]; amounts: OpeningAmount[]; emp201: OpeningEmp201[] }
   filings: CheckFiling[]
   codes: SarsCodeSettings
-  refs: { paye: string; uif: string; sdl: string; sdlRegistered: boolean }
+  refs: { paye: string; uif: string; sdl: string; sdlRegistered: boolean; etiSez: boolean }
   detailsIssues: string[]
   tables: TaxYearTable[]
   employer: { trading_name: string; paye_reference: string; sdl_reference: string; uif_reference: string; details: Record<string, unknown> }
@@ -28,7 +28,7 @@ export async function loadYearData(supabase: SupabaseClient, companyId: string, 
   const slips: CheckSlip[] = []
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase.from('payment_approvals')
-      .select('id, employee_id, status, period_start, period_end, gross_pay, paye_amount, uif_employee, uif_employer, sdl_amount, eti_amount, earnings_breakdown, deductions_breakdown, payslip_lines, pay_items, sunday_holiday, benefits')
+      .select('id, employee_id, status, period_start, period_end, gross_pay, paye_amount, uif_employee, uif_employer, sdl_amount, eti_amount, eti_month, eti_remuneration, eti_hours, eti_wage_rate, eti_min_wage, earnings_breakdown, deductions_breakdown, payslip_lines, pay_items, sunday_holiday, benefits')
       .eq('company_id', companyId).gte('period_start', start).lte('period_start', end).order('period_start').order('id').range(from, from + 999)
     if (error) throw new Error(error.message)
     slips.push(...((data ?? []) as unknown as CheckSlip[]))
@@ -59,7 +59,7 @@ export async function loadYearData(supabase: SupabaseClient, companyId: string, 
     },
     filings: (fil.data ?? []) as unknown as CheckFiling[],
     codes: s.sars_codes,
-    refs: { paye: s.paye_reference, uif: s.uif_reference, sdl: s.sdl_reference, sdlRegistered: s.sdl_registered },
+    refs: { paye: s.paye_reference, uif: s.uif_reference, sdl: s.sdl_reference, sdlRegistered: s.sdl_registered, etiSez: s.eti_sez },
     detailsIssues: sarsDetailsIssues(parseSarsDetails(s.sars_details), ((company.data as { name?: string } | null)?.name) ?? ''),
     employer: {
       trading_name: (parseSarsDetails(s.sars_details).trading_name || ((company.data as { name?: string } | null)?.name) || '').trim(),

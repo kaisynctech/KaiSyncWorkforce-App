@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildEasyFile, sarsEmail, sarsPhone, sarsText, type FileCert, type FileEmployer } from './easyfile-export'
+import { buildEasyFile, sarsEmail, sarsPhone, sarsText, type FileCert, type FileEmployer, type FileEtiSlip } from './easyfile-export'
 import { parseEasyFile } from './easyfile-import'
 import { EMPTY_SARS_DETAILS } from './sars-codes'
 
@@ -150,5 +150,47 @@ describe('buildEasyFile: lump sums with a directive (31 Dec 2026)', () => {
     expect(r.problems.map(p => p.text)).toContain('Code 3901 needs its SARS tax directive (3230)')
     const r2 = buildEasyFile({ ...base, certificates: [{ ...andile, codes: { ...andile.codes, '4115': 10 } }] })
     expect(r2.problems.map(p => p.text)).toContain('Tax on a severance benefit (4115) without the severance benefit (3901)')
+  })
+})
+
+describe('buildEasyFile: ETI month records (31 Dec 2026)', () => {
+  const slip = (end: string, o: Partial<FileEtiSlip> = {}): FileEtiSlip => ({
+    employee_id: 'e1', status: 'approved', period_end: end, eti_amount: 1500, eti_month: 5,
+    eti_remuneration: 5000, eti_hours: 160, eti_wage_rate: 28.85, eti_min_wage: 28.79, ...o,
+  })
+  const young: FileCert = { ...andile, codes: { ...andile.codes, '4118': 3407.81 } }
+  const slips = [
+    slip('2026-10-31'),
+    slip('2026-11-30', { eti_amount: 1907.81, eti_month: 13 }), // second year, too much for one month: caught below
+  ]
+  it('3026 Y and twelve month groups March to February; zeros for months without ETI; 6030 adds 7002, 7003, 7004, 7008', () => {
+    const ok = [slip('2026-10-31'), slip('2026-11-30', { eti_amount: 407.81, eti_month: 14, eti_remuneration: 3600, eti_hours: 100, eti_wage_rate: 36 })]
+    const r = buildEasyFile({ ...base, certificates: [{ ...young, codes: { ...young.codes, '4118': 1907.81 } }], eti: { slips: ok, sez: false } })
+    expect(r.problems).toEqual([])
+    const [, cert, trailer] = recs(r.text!)
+    expect(cert).toContain('3026,"Y",3030')
+    expect(cert).toContain('4118,1907.81,4141')
+    expect(cert.match(/7006,/g)).toHaveLength(12)
+    expect(cert).toContain('4149,13540.27,7006,"03",7005,0,7007,0.0000,7002,0.00,7003,0.00,7008,0.00,7004,0.00,7006,"04"')
+    expect(cert).toContain('7006,"10",7005,1,7007,160.0000,7002,5000.00,7003,28.79,7008,28.85,7004,1500.00')
+    expect(cert).toContain('7006,"11",7005,2,7007,100.0000,7002,3600.00,7003,28.79,7008,36.00,7004,407.81,7006,"12"')
+    expect(cert.endsWith('7006,"02",7005,0,7007,0.0000,7002,0.00,7003,0.00,7008,0.00,7004,0.00,9999')).toBe(true)
+    const before = 293382 + 656 + 294038 + 12831.79 + 1907.81 + 708.48 + 13540.27
+    expect(trailer).toBe(`6010,2,6030,${(before + 5000 + 28.79 + 28.85 + 1500 + 3600 + 28.79 + 36 + 407.81).toFixed(2)},9999`)
+    expect(parseEasyFile(r.text!, 2027).problems).toEqual([])
+  })
+  it('stops the file: monthly maximum, 4118 not the months\' total, rejected payslips not counted, zone businesses', () => {
+    const t = (o: Partial<Parameters<typeof buildEasyFile>[0]>) => buildEasyFile({ ...base, certificates: [young], eti: { slips, sez: false }, ...o }).problems.map(p => p.text)
+    expect(t({})).toContain('November 2026: ETI of R1907.81 is more than SARS allows for the month')
+    expect(t({ eti: { slips: [slip('2026-10-31')], sez: false } })).toContain('ETI on the certificate (4118, R3407.81) is not the total of the months (R1500.00). Re-issue the certificate.')
+    expect(t({ eti: { slips: [slip('2026-10-31', { status: 'rejected' })], sez: false } })).toContain('ETI on the certificate (4118, R3407.81) is not the total of the months (R0.00). Re-issue the certificate.')
+    expect(t({ eti: { slips: [slip('2026-10-31', { eti_hours: null })], sez: false } })).toContain('October 2026: the payslip has ETI but not its ETI figures. Open the payslip and save it again.')
+    expect(t({ eti: { slips, sez: true } })).toContain('Special Economic Zone ETI is not in the file yet (code 7009). Contact KaiSync before filing.')
+  })
+  it('no ETI anywhere: 3026 N and no month groups, as before', () => {
+    const r = buildEasyFile({ ...base, eti: { slips: [slip('2026-10-31', { eti_amount: 0, eti_month: null })], sez: false } })
+    expect(r.problems).toEqual([])
+    expect(recs(r.text!)[1]).toContain('3026,"N"')
+    expect(recs(r.text!)[1]).not.toContain('7006')
   })
 })

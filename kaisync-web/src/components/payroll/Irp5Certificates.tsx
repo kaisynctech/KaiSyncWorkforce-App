@@ -16,7 +16,7 @@ import { buildCertificatesPdf, type CertificateForPdf } from '@/lib/irp5-pdf'
 import { buildEmp501, type Emp501Cert } from '@/lib/emp501'
 import { buildEmp501Pdf, downloadEmp501Excel } from '@/lib/emp501-files'
 import { companyLetterhead } from '@/lib/letterhead'
-import { buildEasyFile, type EasyFileOut, type FileCert } from '@/lib/easyfile-export'
+import { buildEasyFile, type EasyFileOut, type FileCert, type FileEtiSlip } from '@/lib/easyfile-export'
 import { parseSarsDetails } from '@/lib/sars-codes'
 
 type Issued = CertificateForPdf & { id: string; employee_id: string | null; status: 'issued' | 'cancelled'; issued_at: string; released_at: string | null; cancel_reason: string | null }
@@ -114,6 +114,7 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
       taxYear, today: todayIso(), mode: fileMode, certificates: certs, contacts,
       employer: { ...data.employer, sdlRegistered: data.refs.sdlRegistered, details: parseSarsDetails(data.employer.details) },
       missing: rows.filter(r => !active.has(r.draft.employee_id)).map(r => r.name),
+      eti: { slips: data.slips as unknown as FileEtiSlip[], sez: data.refs.etiSez },
     })
     setFileOut(out)
     if (!out.text) return
