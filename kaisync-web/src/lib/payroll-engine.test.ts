@@ -160,3 +160,23 @@ describe('fixes found on Ironvale (23 Oct 2026)', () => {
     for (const v of [slip!.gross_pay, slip!.deductions, slip!.net_pay]) expect(Math.round(v * 100) / 100).toBe(v)
   })
 })
+
+describe('UIF limit for someone who leaves mid-month (30 Dec 2026)', () => {
+  const uifOf = (slip: ReturnType<typeof calculatePayslip>) => slip!.deductions_breakdown.find(d => d.label === 'UIF')?.amount
+  it('keeps the full monthly limit when part-month pay is above it', () => {
+    const slip = calculatePayslip({
+      employee: { ...emp, monthly_salary: 60000, termination_date: '2026-12-20' },
+      settings, punches: [], periodStart: '2026-12-01', periodEnd: '2026-12-31',
+    })
+    expect(slip!.gross_pay).toBeGreaterThan(17712)
+    expect(uifOf(slip)).toBe(177.12)
+  })
+  it('takes 1% of part-month pay below the limit', () => {
+    const slip = calculatePayslip({
+      employee: { ...emp, monthly_salary: 30000, termination_date: '2026-12-15' },
+      settings, punches: [], periodStart: '2026-12-01', periodEnd: '2026-12-31',
+    })
+    expect(slip!.gross_pay).toBeLessThan(17712)
+    expect(uifOf(slip)).toBe(Math.round(slip!.gross_pay) / 100)
+  })
+})

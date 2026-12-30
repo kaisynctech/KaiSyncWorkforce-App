@@ -678,10 +678,9 @@ export function calculate(input: CalculationInput): CalculationResult | null {
   if (!isContractor) {
     const { year, month } = yearMonthOf(input.periodEnd)
     const periodDays = dayNumber(input.periodEnd) - dayNumber(input.periodStart) + 1
-    const statutoryFactor =
-      payBasis === 'monthly_salary'
-        ? monthlySalaryFactor(input.periodStart, input.periodEnd, emp.employmentDate, emp.terminationDate)
-        : periodDays / daysInMonth(year, month)
+    // The UIF limit is per calendar month (UIC Act; SARS R17 712 a month). Someone who joins or leaves mid-month
+    // keeps the full monthly limit: it follows the length of the pay period, not the days employed (30 Dec 2026).
+    const statutoryFactor = periodDays / daysInMonth(year, month)
     // UIF and PAYE are worked out on pay after unpaid leave.
     addStatutoryDeductions(deductions, policy, emp, Math.max(0, grossPay - unpaidLeaveDeduction), statutoryFactor, overrides, input.periodEnd, bonusAmount, grossPay)
   }
