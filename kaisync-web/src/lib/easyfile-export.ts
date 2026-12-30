@@ -234,7 +234,6 @@ export function buildEasyFile(o: {
     if (etiQualifies || raw['4118']) {
       if (!etiEmployer) err('ETI (4118) is on the certificate, but the company\'s industry (SIC7) may not claim ETI')
       else if (o.eti?.sez) err('Special Economic Zone ETI is not in the file yet (code 7009). Contact KaiSync before filing.')
-      else if (c.cert_type !== 'IRP5') err('ETI can only be on an IRP5')
       else {
         for (const t of eti.problems) err(t)
         const total = r2(eti.months.reduce((t, m) => t + m.eti, 0))

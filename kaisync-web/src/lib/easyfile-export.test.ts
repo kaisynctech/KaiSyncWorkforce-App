@@ -187,6 +187,15 @@ describe('buildEasyFile: ETI month records (31 Dec 2026)', () => {
     expect(t({ eti: { slips: [slip('2026-10-31', { eti_hours: null })], sez: false } })).toContain('October 2026: the payslip has ETI but not its ETI figures. Open the payslip and save it again.')
     expect(t({ eti: { slips, sez: true } })).toContain('Special Economic Zone ETI is not in the file yet (code 7009). Contact KaiSync before filing.')
   })
+  it('ETI on an IT3(a) too (people below the tax threshold): only ITREG certificates may not have it', () => {
+    const it3a: FileCert = { ...andile, cert_type: 'IT3(a)', reason_code: 2, codes: { '3601': 559, '3699': 559, '4118': 142.62, '4141': 5.6 } }
+    const r = buildEasyFile({ ...base, certificates: [it3a], eti: { slips: [slip('2026-11-30', { eti_amount: 142.62, eti_remuneration: 559.84, eti_hours: 16, eti_wage_rate: 34.99, eti_min_wage: 30.23 })], sez: false } })
+    expect(r.problems).toEqual([])
+    const cert = recs(r.text!)[1]
+    expect(cert).toContain('3026,"Y"')
+    expect(cert).toContain('4118,142.62')
+    expect(cert).toContain('7006,"11",7005,1,7007,16.0000,7002,559.84,7003,30.23,7008,34.99,7004,142.62')
+  })
   it('no ETI anywhere: 3026 N and no month groups, as before', () => {
     const r = buildEasyFile({ ...base, eti: { slips: [slip('2026-10-31', { eti_amount: 0, eti_month: null })], sez: false } })
     expect(r.problems).toEqual([])
