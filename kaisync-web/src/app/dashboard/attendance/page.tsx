@@ -626,7 +626,9 @@ export default function AttendancePage() {
           <ManualTimesheetForm
             companyId={companyId}
             employees={staff}
-            onSaved={date => {
+            onSaved={(date, waiting) => {
+              // Their own timesheet went to HR for approval: stay here so the message shows.
+              if (waiting) return
               setView('attendance')
               if (preset === 'custom' && customFrom === date && customTo === date) fetchPunches()
               else {
