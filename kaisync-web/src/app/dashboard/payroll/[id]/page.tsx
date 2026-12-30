@@ -55,6 +55,7 @@ import { companyLetterhead } from '@/lib/letterhead'
 import { StepUpDialog } from '@/components/step-up-dialog'
 import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { exactOvertimeRate, overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
+import { approvedOvertimeHours, overtimeRuleFor, type OvertimeDecisionRow, type OvertimeRule } from '@/lib/payroll/overtime-approval'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
 import { annualPayments } from '@/lib/payroll/final-pay'
 import { earningsChanged, fixedLinesChanged, retaxForEarnings, sarsTaxFor, type FixedLines, type RetaxInput } from '@/lib/payroll/retax-extras'
@@ -453,6 +454,9 @@ export default function PayslipDetailPage() {
   const [companyTimezone, setCompanyTimezone] = useState('Africa/Johannesburg')
   const [unpaidAbsenceDates, setUnpaidAbsenceDates] = useState<string[]>([])
   const [overtimeLateOffsetDates, setOvertimeLateOffsetDates] = useState<string[]>([])
+  // Overtime approval (31 Dec 2026): with the setting on, only approved overtime is paid.
+  const [otRule, setOtRule] = useState<OvertimeRule | null>(null)
+  const otRuleRef = useRef<OvertimeRule | null>(null)
   const autoApplied = useRef<string | null>(null)
   const absenceExplicit = useRef(false)
   const [weekdayHours, setWeekdayHours] = useState<string | null>(null)
@@ -646,6 +650,18 @@ export default function PayslipDetailPage() {
       }
       if (!settingsRes.ok) return
       const settings = settingsRes.settings
+      // Overtime approval: the company setting and this person's decisions for the month.
+      let rule: OvertimeRule | null = null
+      if (settings.overtime_needs_approval) {
+        const { data: dec, error: decErr } = await supabase.from('overtime_approvals' as never)
+          .select('employee_id, day, clocked_hours, approved_hours').eq('company_id', payment!.company_id).eq('employee_id', payment!.employee_id)
+          .gte('day', periodStart).lte('day', periodEnd)
+        if (cancelled) return
+        if (decErr) { setDaysError(`Could not load overtime approvals: ${decErr.message}`); setDays([]); setDaysLoading(false); return }
+        rule = overtimeRuleFor(true, (dec ?? []) as unknown as OvertimeDecisionRow[], payment!.employee_id)
+      }
+      otRuleRef.current = rule
+      setOtRule(rule)
       setCompanyTimezone(settings.company_timezone || 'Africa/Johannesburg')
       const custom = (companyRes.data?.custom_settings ?? {}) as Record<string, unknown>
       const lateMin = Number(custom.late_threshold_minutes ?? 30) || 30
@@ -1275,7 +1291,7 @@ export default function PayslipDetailPage() {
       .map(day => ({
         date: dayKey(day),
         regularHours: day.regularHours,
-        overtimeHours: payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day))),
+        overtimeHours: approvedOvertimeHours(dayKey(day), payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day))), otRuleRef.current),
       }))
     return sundayHolidayRows(workDays, {
       payBasis,
@@ -1476,7 +1492,7 @@ export default function PayslipDetailPage() {
     })
     const closedDays = days.filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen)
     const rawHours = closedDays.reduce((sum, day) => sum + day.overtimeHours, 0)
-    const payable = closedDays.map(day => payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day))))
+    const payable = closedDays.map(day => approvedOvertimeHours(dayKey(day), payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day))), otRuleRef.current))
     const hours = payable.reduce((sum, h) => sum + h, 0)
     const otAmount = overtimePayForHours(payable, rate)
     // Sunday / public holiday pay is paid inside the overtime line (23 Dec 2026).
@@ -1742,11 +1758,11 @@ export default function PayslipDetailPage() {
   const overtimeHourlyRate = moneyValue(overtimeRateText)
   const hourlyRateNow = moneyValue(hourlyRateText)
   const overtimeUsesFactor = Math.abs(overtimeHourlyRate - Math.round(hourlyRateNow * overtimeFactor * 100) / 100) < 0.02
-  const payableHours = (row: PunchSessionRow) => payableOvertimeHours(
+  const payableHours = (row: PunchSessionRow) => approvedOvertimeHours(dayKey(row), payableOvertimeHours(
     row.overtimeHours,
     row.lateMinutes,
     overtimeLateOffsetDates.includes(dayKey(row)),
-  )
+  ), otRule)
   const overtimeRateExact = exactOvertimeRate({
     shownRate: overtimeHourlyRate,
     hourlyRate: personPay.hourly_rate,
@@ -2093,6 +2109,19 @@ export default function PayslipDetailPage() {
               }}
             />
           )}
+          {!daysLoading && otRule && (() => {
+            const worked = days.filter(day => !day.isAbsentDay && !day.isLeaveDay && !day.isOpen)
+            const clocked = worked.reduce((t, day) => t + payableOvertimeHours(day.overtimeHours, day.lateMinutes, overtimeLateOffsetDates.includes(dayKey(day))), 0)
+            const paid = worked.reduce((t, day) => t + payableHours(day), 0)
+            const waiting = worked.filter(day => day.overtimeHours > 0 && otRule.approved[dayKey(day)] === undefined).length
+            return (
+              <p className="text-[12px] text-text-secondary">
+                Overtime is paid only when approved (Payroll settings): {paid.toFixed(2)} of {clocked.toFixed(2)} clocked hours approved
+                {waiting > 0 ? `; ${waiting} day${waiting === 1 ? '' : 's'} waiting` : ''}.{' '}
+                <Link href="/dashboard/attendance?view=overtime" className="text-primary hover:underline">Approve overtime</Link>
+              </p>
+            )
+          })()}
           {!daysLoading && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1">
               <label className="flex items-center gap-1.5 text-[12px] text-text-primary">

@@ -27,6 +27,7 @@ import {
 } from '@/components/attendance/CorrectAttendanceForm'
 import { AttendanceNote } from '@/components/attendance/AttendanceNote'
 import { NeedsAttention } from '@/components/attendance/NeedsAttention'
+import { OvertimeApprovals } from '@/components/attendance/OvertimeApprovals'
 import { enrichSessionsWithPlaceNames } from '@/lib/punch-address-enrich'
 import { resumeSameDayShift } from '@/lib/resume-shift'
 import { returnToWorkLabel, localISODate } from '@/lib/utils'
@@ -46,7 +47,7 @@ import {
 import type { TimePunch } from '@/types/database'
 
 type Preset = 'today' | 'week' | 'month' | 'all' | 'custom'
-type AttendanceView = 'attendance' | 'timesheet' | 'attention'
+type AttendanceView = 'attendance' | 'timesheet' | 'attention' | 'overtime'
 
 type EmpRow = {
   id: string
@@ -228,6 +229,8 @@ export default function AttendancePage() {
   const [onLeaveToday, setOnLeaveToday] = useState<OnLeaveTodayRow[]>([])
   const [showOnLeave, setShowOnLeave] = useState(true)
   const [view, setView] = useState<AttendanceView>('attendance')
+  // Opened from a payslip's "Approve overtime" link.
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('view') === 'overtime') setView('overtime') }, []) // eslint-disable-line react-hooks/set-state-in-effect
   const [timeZone, setTimeZone] = useState('Africa/Johannesburg')
   const [resumeBusy, setResumeBusy] = useState<string | null>(null)
   const [correctPrefill, setCorrectPrefill] = useState<CorrectAttendancePrefill | null>(null)
@@ -586,6 +589,7 @@ export default function AttendancePage() {
                 { id: 'attendance', label: 'Attendance', match: null, idle: 'border-blue-200 text-blue-700 hover:bg-blue-50', active: 'bg-blue-600 text-white border-blue-600' },
                 { id: 'timesheet', label: 'Timesheet', match: null, idle: 'border-slate-200 text-slate-700 hover:bg-slate-50', active: 'bg-slate-700 text-white border-slate-700' },
                 { id: 'attention', label: 'Needs attention', match: null, idle: 'border-red-200 text-red-700 hover:bg-red-50', active: 'bg-red-600 text-white border-red-600' },
+                { id: 'overtime', label: 'Overtime', match: null, idle: 'border-amber-200 text-amber-800 hover:bg-amber-50', active: 'bg-amber-600 text-white border-amber-600' },
               ]}
               value={view}
               counts={attentionCount ? { attention: attentionCount } : {}}
@@ -649,6 +653,8 @@ export default function AttendancePage() {
           />
         </div>
       )}
+
+      {view === 'overtime' && companyId && <OvertimeApprovals companyId={companyId} timeZone={timeZone} />}
 
       {/* Always mounted (hidden on other tabs) so the tab shows how many need fixing. */}
       {companyId && (

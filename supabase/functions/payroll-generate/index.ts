@@ -450,6 +450,28 @@ async function loadPublicHolidaysNamed(admin: SupabaseClient, periodStart: strin
   return { dates: rows.map(r => String(r.day).slice(0, 10)), names }
 }
 
+/**
+ * Overtime approval (31 Dec 2026, v16): the company setting "Pay overtime only when approved" and HR's decisions for
+ * these people in the period. Setting off: null (overtime paid as clocked, as before). If the decisions can't be read
+ * while the setting is on, this stops with an error rather than pay overtime nobody approved.
+ */
+type OvertimeRuleInput = { needed: boolean; approved: Record<string, number> }
+async function loadOvertimeApprovals(admin: SupabaseClient, companyId: string, ids: string[], from: string, to: string): Promise<Map<string, OvertimeRuleInput> | null> {
+  const { data } = await admin.from('company_settings').select('payroll_preferences').eq('company_id', companyId).maybeSingle()
+  const prefs = (data as { payroll_preferences?: Record<string, unknown> | null } | null)?.payroll_preferences ?? null
+  const v = prefs && typeof prefs === 'object' ? prefs.overtime_needs_approval : null
+  if (!(v === true || v === 'true')) return null
+  const out = new Map<string, OvertimeRuleInput>(ids.map(id => [id, { needed: true, approved: {} }]))
+  // All pages (the API returns at most 1 000 rows a call); an error stops the run.
+  const rows = await fetchForIds<{ employee_id: string; day: string; approved_hours: number | string }>(ids, part => (a, b) => admin.from('overtime_approvals')
+    .select('employee_id, day, approved_hours').eq('company_id', companyId).in('employee_id', part).gte('day', from).lte('day', to).order('id').range(a, b))
+  for (const r of rows) {
+    const rule = out.get(r.employee_id)
+    if (rule) rule.approved[String(r.day).slice(0, 10)] = Number(r.approved_hours) || 0
+  }
+  return out
+}
+
 /** Company setting for Sunday / public holiday pay (company_settings.payroll_preferences; default: the law). */
 async function loadSundayHolidaySettings(admin: SupabaseClient, companyId: string): Promise<SundayHolidayCompanySettings> {
   const { data } = await admin.from('company_settings').select('payroll_preferences').eq('company_id', companyId).maybeSingle()
@@ -963,6 +985,7 @@ async function handleGenerate(
   const publicHolidays = holidayList.dates
   const maternityPaid = await loadMaternityPaid(admin, companyId)
   const sundayHolidaySettings = await loadSundayHolidaySettings(admin, companyId)
+  const overtimeRules = await loadOvertimeApprovals(admin, companyId, ids, periodStart, periodEnd)
 
   const year = periodStart.slice(0, 4)
   const priorFrom = `${Number(year) - 2}${periodStart.slice(4)}`
@@ -1133,6 +1156,7 @@ async function handleGenerate(
       publicHolidayNames: holidayList.names,
       sundayHoliday: sundayHolidaySettings,
       sundayHolidayOverrides: sundayHolidayOverridesOf(existingPay?.sunday_holiday),
+      overtimeRule: overtimeRules?.get(raw.id) ?? null,
     })
     if (!slip) { skipped++; continue }
 
@@ -1409,6 +1433,7 @@ async function handleRecalculate(
   const publicHolidays = holidayList.dates
   const maternityPaid = await loadMaternityPaid(admin, companyId)
   const sundayHolidaySettings = await loadSundayHolidaySettings(admin, companyId)
+  const overtimeRules = await loadOvertimeApprovals(admin, companyId, [payment.employee_id], payment.period_start, payment.period_end)
   const [leaveRecordsRaw, salaryHistory, ytdPrior, absences, templates] = await Promise.all([
     loadLeaveRecordsInPeriod(admin, companyId, payment.employee_id, payment.period_start, payment.period_end),
     loadSalaryHistory(admin, companyId, payment.employee_id),
@@ -1455,6 +1480,7 @@ async function handleRecalculate(
     publicHolidayNames: holidayList.names,
     sundayHoliday: sundayHolidaySettings,
     sundayHolidayOverrides: sundayHolidayOverridesOf((payment as { sunday_holiday?: unknown }).sunday_holiday),
+    overtimeRule: overtimeRules?.get(payment.employee_id) ?? null,
   })
   if (!slip) return json({ ok: false, error: 'Could not calculate payslip for this employee/period.' }, 400)
 

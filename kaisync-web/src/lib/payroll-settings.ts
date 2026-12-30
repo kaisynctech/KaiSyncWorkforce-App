@@ -16,6 +16,7 @@ export const PAYROLL_SETTINGS_DEFAULTS: Omit<PayrollSettings, 'id' | 'company_id
   overtime_multiplier: 1.5,
   overtime_threshold_hours: 8,
   allow_overtime_for_salary: true,
+  overtime_needs_approval: false,
   pay_full_salary_for_mid_month_joiners: false,
   pay_salary_on_public_holidays: true,
   pay_hourly_on_public_holidays: true,
@@ -95,6 +96,7 @@ export function prefsToPayrollSettings(
     overtime_multiplier: asNumber(p.overtime_multiplier, d.overtime_multiplier),
     overtime_threshold_hours: asNumber(p.overtime_threshold_hours, d.overtime_threshold_hours),
     allow_overtime_for_salary: asBool(p.allow_overtime_for_salary, d.allow_overtime_for_salary),
+    overtime_needs_approval: asBool(p.overtime_needs_approval, d.overtime_needs_approval),
     pay_full_salary_for_mid_month_joiners: asBool(
       p.pay_full_salary_for_mid_month_joiners,
       d.pay_full_salary_for_mid_month_joiners

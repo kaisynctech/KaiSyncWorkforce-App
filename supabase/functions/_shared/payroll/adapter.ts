@@ -7,6 +7,7 @@
  * payslips are distinguishable as server-calculated (non-repudiation).
  */
 
+import { approvedOvertimeHours, type OvertimeRule } from './overtime-approval.ts'
 import type { PayrollSettings } from './prefs.ts'
 import type { PayrollLineItem } from './types.ts'
 import {
@@ -189,6 +190,8 @@ export function calculatePayslip(input: {
   sundayHoliday?: SundayHolidayCompanySettings | null
   /** HR's amounts and reasons already on this payslip, kept when it is worked out again. */
   sundayHolidayOverrides?: SundayHolidayOverride[] | null
+  /** Overtime approval (31 Dec 2026): with the company setting on, only approved overtime hours are paid. */
+  overtimeRule?: OvertimeRule | null
 }): EnginePayslip | null {
   const emp = input.employee
   const settings = input.settings
@@ -203,7 +206,7 @@ export function calculatePayslip(input: {
     publicHolidays: [...new Set([...basePolicy.publicHolidays, ...(input.publicHolidays ?? [])])].sort(),
     taxYears: input.taxYears ?? null,
   }
-  const sessions = buildTemplateAwareSessions(
+  const clockedSessions = buildTemplateAwareSessions(
     input.punches,
     emp.id,
     input.periodStart,
@@ -216,6 +219,11 @@ export function calculatePayslip(input: {
       timeZone: settings.company_timezone,
     },
   )
+  // Overtime approval: each day's overtime is capped at what HR approved (nothing when not decided). Setting off: as clocked.
+  const rule = input.overtimeRule ?? null
+  const sessions = rule && rule.needed
+    ? clockedSessions.map(s => ({ ...s, overtimeHours: approvedOvertimeHours(s.date, s.overtimeHours, rule) }))
+    : clockedSessions
   const otMultiplier = settings.overtime_multiplier > 0 ? settings.overtime_multiplier : 1.5
 
   // Sunday / public holiday work (BCEA s16, s18), 23 Dec 2026: a top-up on what the payslip already

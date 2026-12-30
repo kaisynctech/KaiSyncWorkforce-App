@@ -1194,6 +1194,8 @@ export interface PayrollSettings {
   sdl_reference: string
   sdl_registered: boolean
   eti_registered: boolean
+  /** Pay clocked overtime only as far as HR approved it (Attendance › Overtime), 31 Dec 2026. */
+  overtime_needs_approval: boolean
   eti_sez: boolean
   /** Sunday / public holiday work (BCEA s16, s18), 23 Dec 2026. 'law' or 'more'. */
   sunday_holiday_mode: string

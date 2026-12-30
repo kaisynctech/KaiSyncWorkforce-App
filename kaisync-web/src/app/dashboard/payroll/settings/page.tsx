@@ -176,6 +176,10 @@ export default function PayrollSettingsPage() {
           <Row label="Overtime for salary staff" id="ps-4">
             <Sw id="ps-4" checked={s.allow_overtime_for_salary} onChange={v => set('allow_overtime_for_salary', v)} />
           </Row>
+          <Row label="Pay overtime only when approved (Attendance › Overtime)" id="ps-ot-approval">
+            <Sw id="ps-ot-approval" checked={s.overtime_needs_approval} onChange={v => set('overtime_needs_approval', v)} />
+          </Row>
+          {s.overtime_needs_approval && <p className="text-[12px] text-text-secondary px-1 pb-1">Clocked overtime waits for HR to approve it (all, part or none) before it is paid. A day nobody approves pays no overtime. Approve it before you approve the payslips.</p>}
           <Row label="Full salary for mid-month joiners" id="ps-5">
             <Sw id="ps-5" checked={s.pay_full_salary_for_mid_month_joiners} onChange={v => set('pay_full_salary_for_mid_month_joiners', v)} />
           </Row>
