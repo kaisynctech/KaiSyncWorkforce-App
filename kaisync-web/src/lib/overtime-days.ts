@@ -45,12 +45,15 @@ export async function loadOvertimeMonth(sb: SupabaseClient, companyId: string, m
       .select('id, name, surname, employee_number, department, branch, shift_template_id, daily_hours, worker_type, is_active, termination_date')
       .eq('company_id', companyId).order('id').range(a, b)),
     sb.from('employee_shift_templates').select(`${SHIFT_TEMPLATE_NAMED_SELECT}, is_default`).eq('company_id', companyId),
-    sb.from('overtime_approvals' as never).select('employee_id, day, clocked_hours, approved_hours, note, decided_at').eq('company_id', companyId).gte('day', from).lte('day', to),
-    sb.from('payment_approvals').select('employee_id, status').eq('company_id', companyId).lte('period_start', to).gte('period_end', from),
+    // Paged: one read returns at most 1000 rows, and a large company has more decisions or payslips in a month.
+    all<OtMonth['decisions'][number]>((a, b) => sb.from('overtime_approvals' as never).select('id, employee_id, day, clocked_hours, approved_hours, note, decided_at')
+      .eq('company_id', companyId).gte('day', from).lte('day', to).order('id').range(a, b)),
+    all<{ employee_id: string; status: string }>((a, b) => sb.from('payment_approvals').select('id, employee_id, status')
+      .eq('company_id', companyId).lte('period_start', to).gte('period_end', from).order('id').range(a, b)),
     sb.from('payroll_period_locks').select('period_start').eq('company_id', companyId).lte('period_start', to).gte('period_end', from),
   ])
   if (!settingsRes.ok) throw new Error(settingsRes.message)
-  for (const r of [company, templates, decisions, slips, locks]) if (r.error) throw new Error(r.error.message)
+  for (const r of [company, templates, locks]) if (r.error) throw new Error(r.error.message)
   const settings = settingsRes.settings
   const tz = settings.company_timezone || 'Africa/Johannesburg'
   const custom = ((company.data as { custom_settings?: Record<string, unknown> } | null)?.custom_settings ?? {})
@@ -68,6 +71,8 @@ export async function loadOvertimeMonth(sb: SupabaseClient, companyId: string, m
   const days: OtDay[] = []
   for (const person of people) {
     if (['contractor', 'subcontractor'].includes(String(person.worker_type ?? '').toLowerCase())) continue
+    // Only people on payroll this month, like the payroll function: active, or left on or after the 1st.
+    if (!person.is_active && !(person.termination_date && person.termination_date >= from)) continue
     const mine = byPerson.get(person.id)
     if (!mine?.length) continue
     const rows = buildPunchSessions(mine, {
@@ -85,8 +90,8 @@ export async function loadOvertimeMonth(sb: SupabaseClient, companyId: string, m
   return {
     needed: settings.overtime_needs_approval,
     days,
-    decisions: (decisions.data ?? []) as unknown as OtMonth['decisions'],
-    slipStatus: new Map(((slips.data ?? []) as { employee_id: string; status: string }[]).map(s => [s.employee_id, s.status])),
+    decisions,
+    slipStatus: new Map(slips.map(s => [s.employee_id, s.status])),
     locked: ((locks.data ?? []) as unknown[]).length > 0,
   }
 }

@@ -327,6 +327,17 @@ export async function refreshPayslipFromAttendance(
   // Same people, in the same order, as the payroll function: active, or left on or after the month's first day
   // (final pay). Counting only active people pointed at the next person when someone had left that month (31 Dec 2026).
   const { start: monthStart } = calendarMonthBounds(pay.period_start)
+  // Someone who left before this month is not in the payroll function's list, so the count below would point at the
+  // next person. Their payslip is left as it is (30 Dec 2026).
+  const { data: who, error: whoErr } = await supabase
+    .from('employees')
+    .select('is_active, termination_date')
+    .eq('company_id', companyId)
+    .eq('id', pay.employee_id)
+    .maybeSingle()
+  if (whoErr) return { ok: false, message: whoErr.message }
+  const w = who as { is_active: boolean | null; termination_date: string | null } | null
+  if (!w || !(w.is_active || (w.termination_date && w.termination_date >= monthStart))) return { ok: true, data: false }
   const { count, error } = await supabase
     .from('employees')
     .select('id', { count: 'exact', head: true })
