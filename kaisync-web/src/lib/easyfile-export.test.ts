@@ -188,7 +188,7 @@ describe('buildEasyFile: ETI month records (31 Dec 2026)', () => {
     expect(t({ eti: { slips, sez: true } })).toContain('Special Economic Zone ETI is not in the file yet (code 7009). Contact KaiSync before filing.')
   })
   it('ETI on an IT3(a) too (people below the tax threshold): only ITREG certificates may not have it', () => {
-    const it3a: FileCert = { ...andile, cert_type: 'IT3(a)', reason_code: 2, codes: { '3601': 559, '3699': 559, '4118': 142.62, '4141': 5.6 } }
+    const it3a: FileCert = { ...andile, period_to: '2026-11-29', cert_type: 'IT3(a)', reason_code: 2, codes: { '3601': 559, '3699': 559, '4118': 142.62, '4141': 5.6 } }
     const r = buildEasyFile({ ...base, certificates: [it3a], eti: { slips: [slip('2026-11-30', { eti_amount: 142.62, eti_remuneration: 559.84, eti_hours: 16, eti_wage_rate: 34.99, eti_min_wage: 30.23 })], sez: false } })
     expect(r.problems).toEqual([])
     const cert = recs(r.text!)[1]

@@ -47,13 +47,14 @@ export type EtiMonth = { month: string; cycle: 0 | 1 | 2; hours: number; pay: nu
 
 const r2 = (v: number) => Math.round(v * 100) / 100
 const num = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0 }
-/** ETI per month for one certificate: March to February, months outside the certificate or not qualifying are zeros. */
+/** ETI per month for one certificate: March to February, months outside the certificate or not qualifying are zeros.
+ *  By month, not day: someone who leaves on the 30th has a payslip to the 31st that belongs on their certificate. */
 export function etiMonths(taxYear: number, from: string, to: string, slips: FileEtiSlip[]): { months: EtiMonth[]; problems: string[] } {
   const months: EtiMonth[] = [], problems: string[] = []
   for (let i = 0; i < 12; i++) {
     const y = i < 10 ? taxYear - 1 : taxYear, m = ((i + 2) % 12) + 1
     const key = `${y}-${String(m).padStart(2, '0')}`
-    const mine = slips.filter(x => (x.status === 'approved' || x.status === 'paid') && x.period_end.slice(0, 7) === key && x.period_end >= from && x.period_end <= to)
+    const mine = slips.filter(x => (x.status === 'approved' || x.status === 'paid') && x.period_end.slice(0, 7) === key && key >= from.slice(0, 7) && key <= to.slice(0, 7))
     const paying = mine.filter(x => num(x.eti_amount) > 0 && x.eti_month != null)
     const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-ZA', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     if (!paying.length) { months.push({ month: String(m).padStart(2, '0'), cycle: 0, hours: 0, pay: 0, minWage: 0, wage: 0, eti: 0 }); continue }
