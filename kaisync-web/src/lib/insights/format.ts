@@ -87,7 +87,9 @@ export function hours(v: unknown): string {
 export function days(v: unknown): string {
   if (!isNum(v)) return '—'
   const n = num(v)
-  return `${n1.format(n)} ${n === 1 ? 'day' : 'days'}`
+  // Two decimals only when there are hundredths (leave earned day by day: 14.96), so the days add up to the rands.
+  const hundredths = Math.abs(Math.round(n * 100) - Math.round(n * 10) * 10) > 0
+  return `${hundredths ? n2.format(n) : n1.format(n)} ${n === 1 ? 'day' : 'days'}`
 }
 
 /** "+4.2%", "-12%", "0%" */
