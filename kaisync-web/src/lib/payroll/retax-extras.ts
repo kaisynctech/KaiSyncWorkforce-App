@@ -33,6 +33,8 @@ export type RetaxInput = {
   uifCeiling: number
   uifFixed: number
   uifExempt: boolean
+  /** Taxed part of company contributions and fringe benefits on the payslip (30 Dec 2026). */
+  benefitTaxable?: number
 }
 
 const cents = (n: number) => Math.round(n * 100) / 100
@@ -41,7 +43,7 @@ const sum = (lines: ExtraLine[]) => cents(lines.reduce((t, l) => t + Math.max(0,
 function payeFor(i: RetaxInput, earnings: ExtraLine[]) {
   const gross = cents(i.regular + i.overtime + i.bonus + i.incentive + i.refund + sum(earnings))
   const taxable = taxablePay(gross, i.unpaidLeave)
-  const base = payeBaseWith(taxable, i.payItems)
+  const base = payeBaseWith(taxable, i.payItems) + (i.benefitTaxable ?? 0)
   const paye = payeWithBackPay(base, annualPayments(i.bonus, earnings), backPayOf(earnings),
     (pay, bonus) => calculateMonthlyPaye(pay, i.dateOfBirth, null, i.allowances, { table: i.table, bonus }))
   return { gross, taxable, paye }
@@ -53,12 +55,12 @@ export function retaxForEarnings(i: RetaxInput): { paye: number; uif: number } {
   const paye = Math.abs(i.paye - before.paye) < 0.05 ? after.paye : i.paye
   const uif = autoUif(i.uif, {
     gross: after.gross,
-    taxable: uifBaseWith(after.taxable, i.payItems),
+    taxable: uifBaseWith(after.taxable, i.payItems) + (i.benefitTaxable ?? 0),
     ratePercent: i.uifRatePercent,
     ceiling: i.uifCeiling,
     fixed: i.uifFixed,
     exempt: i.uifExempt,
-    previousTaxables: [uifBaseWith(before.taxable, i.payItems), before.taxable, i.regular],
+    previousTaxables: [uifBaseWith(before.taxable, i.payItems) + (i.benefitTaxable ?? 0), before.taxable, i.regular],
   })
   return { paye, uif }
 }

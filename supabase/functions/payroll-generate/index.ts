@@ -32,6 +32,7 @@ import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } 
 import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/payroll/slip-tax.ts'
 import { annualPayments, onPayrollForMonth } from '../_shared/payroll/final-pay.ts'
 import { backPayOf, payeWithBackPay, staleSalaryLine, withoutOneMonthLines } from '../_shared/payroll/back-pay.ts'
+import { NO_BENEFITS, allowancesWithBenefits, benefitsForPeriod, parseBenefits, type BenefitRow, type BenefitsOnSlip } from '../_shared/payroll/benefits.ts'
 import { sundayHolidaySettingsFrom, type SundayHolidayCompanySettings, type SundayHolidayOverride, type SundayHolidayStored } from '../_shared/payroll/sunday-holiday.ts'
 import {
   DEFAULT_PAY_ITEM_RATES, buildPayItems, commissionItem, isPayItemLine, mergePayItemLines, oneOffItem, parsePayItems, payeBaseWith, uifBaseWith, withTotals,
@@ -290,6 +291,9 @@ function payeFromCurrentTables(
     previousPayItems?: PayItems | null
     /** Gross the saved lines had before their salary line followed a pay change (30 Dec 2026): its UIF is automatic. */
     previousGross?: number
+    /** Company contributions and fringe benefits now, and the ones the saved lines were made with (30 Dec 2026). */
+    benefits?: BenefitsOnSlip
+    previousBenefits?: BenefitsOnSlip
   }
 ) {
   // Sunday / public holiday pay is inside the overtime line, so a saved line follows its change.
@@ -327,14 +331,21 @@ function payeFromCurrentTables(
   const taxable = taxablePay(gross, unpaidLeave)
   // What is not taxed (part of allowances and claims) is left out of PAYE; commission is also left out of UIF.
   const payItemsNow = opts?.payItems ?? null
-  const payeBase = payeBaseWith(taxable, payItemsNow)
-  const uifBase = uifBaseWith(taxable, payItemsNow)
+  // Company contributions and fringe benefits (30 Dec 2026): not paid in cash, but taxed (PAYE) and part of UIF
+  // remuneration; company retirement and medical aid contributions count for the deduction and the credits.
+  const benefits = opts?.benefits ?? NO_BENEFITS
+  const benefitsBefore = opts?.previousBenefits ?? benefits
+  const payeBase = Math.round((payeBaseWith(taxable, payItemsNow) + benefits.totals.taxable) * 100) / 100
+  const uifBase = Math.round((uifBaseWith(taxable, payItemsNow) + benefits.totals.taxable) * 100) / 100
   const flatOnSavedGross = Math.round(typed.gross * 18) / 100
-  const allowances = {
+  const ownAllowances = {
     retirementFundMonthly: emp?.pension_deduction ?? 0,
     medicalAidMonthly: emp?.medical_aid_deduction ?? 0,
     medicalAidDependants: emp?.medical_aid_dependants ?? 0,
   }
+  const allowances = allowancesWithBenefits(ownAllowances, benefits)
+  const allowancesBefore = allowancesWithBenefits(ownAllowances, benefitsBefore)
+  const before = benefitsBefore.totals.taxable
   // SARS figures for the payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026), and so is leave
   // paid out when someone leaves (30 Dec 2026, SARS code 3605).
   const annual = annualPayments(typed.bonus, extraEarnings)
@@ -343,6 +354,9 @@ function payeFromCurrentTables(
   const backPay = backPayOf(extraEarnings)
   const backPaySaved = backPayOf(typed.saved.extraEarnings ?? [])
   const sars = (pay: number, bonus: number) => calculateMonthlyPaye(pay, dateOfBirth, null, allowances, { table, bonus })
+  // Figures from before (saved lines, earlier pay) are worked out with the benefits the payslip had then.
+  const sarsBefore = (pay: number, bonus: number) => calculateMonthlyPaye(pay, dateOfBirth, null, allowancesBefore, { table, bonus })
+  const sarsWithBenefitsBefore = payeWithBackPay(payeBaseWith(taxable, payItemsNow) + before, annual, backPay, sarsBefore)
   const sarsPaye = payeWithBackPay(payeBase, annual, backPay, sars)
   // Automatic PAYE figures (old flat 18%, the plain tables without pension/medical aid that the
   // payslip page filled in before W5, or the bonus taxed as monthly pay before 10 Dec 2026) are
@@ -350,19 +364,20 @@ function payeFromCurrentTables(
   const plainTables = calculateMonthlyPaye(gross, dateOfBirth, null, undefined, { table })
   const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, allowances, { table })
   // Figures worked out on gross before 23 Dec 2026 (unpaid leave not taken off) are automatic too.
-  const sarsOnGross = payeWithBackPay(gross, annual, backPay, sars)
+  const sarsOnGross = payeWithBackPay(gross + before, annual, backPay, sarsBefore)
   // And figures worked out on the pay before the unpaid leave line followed a leave change.
   const prevTaxable = taxablePay(gross, typed.unpaidLeave)
-  const sarsOnPrevious = payeWithBackPay(prevTaxable, annual, backPay, sars)
+  const sarsOnPrevious = payeWithBackPay(prevTaxable + before, annual, backPay, sarsBefore)
   // And the PAYE the saved lines had before overtime / Sunday and public holiday pay changed here (23 Dec 2026).
   const savedTaxable = taxablePay(typed.gross, typed.unpaidLeave)
-  const sarsOnSaved = payeWithBackPay(savedTaxable, annualSaved, backPaySaved, sars)
+  const sarsOnSaved = payeWithBackPay(savedTaxable + before, annualSaved, backPaySaved, sarsBefore)
   // And the PAYE the saved lines had with the pay items they were made with (23 Dec 2026).
   const savedPayeBase = payeBaseWith(savedTaxable, opts?.previousPayItems ?? null)
-  const sarsOnSavedItems = payeWithBackPay(savedPayeBase, annualSaved, backPaySaved, sars)
+  const sarsOnSavedItems = payeWithBackPay(savedPayeBase + before, annualSaved, backPaySaved, sarsBefore)
   const automatic = Boolean(opts?.forceAutoPaye) || Math.abs(typed.paye - flatOnSavedGross) < 0.05 || Math.abs(typed.paye - plainTables) < 0.05
     || Math.abs(typed.paye - bonusAsMonthly) < 0.05 || Math.abs(typed.paye - sarsOnGross) < 0.05 || Math.abs(typed.paye - sarsPaye) < 0.05
     || Math.abs(typed.paye - sarsOnPrevious) < 0.05 || Math.abs(typed.paye - sarsOnSaved) < 0.05 || Math.abs(typed.paye - sarsOnSavedItems) < 0.05
+    || Math.abs(typed.paye - sarsWithBenefitsBefore) < 0.05
   const paye = automatic ? sarsPaye : typed.paye
   const uifRate = Number(emp?.uif_rate_percent ?? 0) > 0 ? Number(emp?.uif_rate_percent) : (opts?.uifRatePercent ?? 1)
   const uif = opts
@@ -371,7 +386,8 @@ function payeFromCurrentTables(
         // The pay the saved lines had before overtime / Sunday and public holiday pay changed (23 Dec 2026).
         // A UIF frozen at 1% of the salary line (copied from an earlier save) is automatic too.
         previousTaxables: [taxablePay(typed.gross, typed.unpaidLeave), typed.regular, uifBaseWith(savedTaxable, opts?.previousPayItems ?? null), taxable,
-          ...(opts?.previousGross !== undefined ? [taxablePay(opts.previousGross, typed.unpaidLeave)] : [])],
+          ...(opts?.previousGross !== undefined ? [taxablePay(opts.previousGross, typed.unpaidLeave)] : []),
+          uifBase - benefits.totals.taxable + before],
       })
     : typed.uif
   const deductions = Math.round((uif + paye + typed.loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
@@ -927,8 +943,9 @@ async function handleGenerate(
     unpaid_leave_days: number | null
     sunday_holiday: unknown
     pay_items: unknown
+    benefits: unknown
   }
-  type PriorSlip = { employee_id: string; period_start: string; payslip_lines: Record<string, unknown> | null; pay_full_base_salary: boolean | null; waive_penalties: boolean | null }
+  type PriorSlip = { employee_id: string; period_start: string; payslip_lines: Record<string, unknown> | null; pay_full_base_salary: boolean | null; waive_penalties: boolean | null; benefits: unknown }
   type LeaveRow = { employee_id: string; leave_type: string | null; start_date: string; end_date: string; total_days: number | null; half_day_start: boolean | null; half_day_end: boolean | null }
   type SalaryRow = { employee_id: string; effective_date: string; monthly_salary: number | null; hourly_rate: number | null; daily_rate: number | null; created_at: string | null; kind?: string | null }
   type YtdRow = { employee_id: string; gross_pay: number | null; net_pay: number | null; deductions_breakdown: unknown }
@@ -945,11 +962,11 @@ async function handleGenerate(
   const year = periodStart.slice(0, 4)
   const priorFrom = `${Number(year) - 2}${periodStart.slice(4)}`
   let existing: ExistingPay[], punchRows: PunchLike[], leaveRows: LeaveRow[], salaryRows: SalaryRow[]
-  let ytdRows: YtdRow[], absenceRows: AbsenceRow[], priorRows: PriorSlip[]
+  let ytdRows: YtdRow[], absenceRows: AbsenceRow[], priorRows: PriorSlip[], benefitRows: (BenefitRow & { employee_id: string })[]
   try {
-    ;[existing, punchRows, leaveRows, salaryRows, ytdRows, absenceRows, priorRows] = await Promise.all([
+    ;[existing, punchRows, leaveRows, salaryRows, ytdRows, absenceRows, priorRows, benefitRows] = await Promise.all([
       fetchForIds<ExistingPay>(ids, part => (from, to) => admin.from('payment_approvals')
-        .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log, unpaid_leave_days, sunday_holiday, pay_items')
+        .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log, unpaid_leave_days, sunday_holiday, pay_items, benefits')
         .eq('company_id', companyId).in('employee_id', part)
         .gte('period_start', periodStart).lte('period_start', periodEnd).neq('status', 'rejected')
         .order('id').range(from, to)),
@@ -980,9 +997,15 @@ async function handleGenerate(
         .order('id').range(from, to)),
       // Lines carried from the person's latest earlier payslip (looked back two years).
       fetchForIds<PriorSlip>(ids, part => (from, to) => admin.from('payment_approvals')
-        .select('employee_id, period_start, payslip_lines, pay_full_base_salary, waive_penalties')
+        .select('employee_id, period_start, payslip_lines, pay_full_base_salary, waive_penalties, benefits')
         .eq('company_id', companyId).in('employee_id', part)
         .gte('period_start', priorFrom).lt('period_start', periodStart)
+        .order('id').range(from, to)),
+      // Company contributions and fringe benefits running in the month (30 Dec 2026).
+      fetchForIds<BenefitRow & { employee_id: string }>(ids, part => (from, to) => admin.from('employee_benefits')
+        .select('id, employee_id, kind, label, amount, percent, car_value, car_maintenance_plan, business_use_80, employee_pays, starts_on, ends_on')
+        .eq('company_id', companyId).in('employee_id', part)
+        .lte('starts_on', periodEnd).or(`ends_on.is.null,ends_on.gte.${periodStart}`)
         .order('id').range(from, to)),
     ])
   } catch (err) {
@@ -997,6 +1020,7 @@ async function handleGenerate(
   const punchesBy = groupBy(punchRows, r => r.employee_id)
   const leaveBy = groupBy(leaveRows, r => r.employee_id)
   const salaryBy = groupBy(salaryRows, r => r.employee_id)
+  const benefitsBy = groupBy(benefitRows, r => r.employee_id)
   const ytdBy = groupBy(ytdRows, r => r.employee_id)
   const absenceBy = groupBy(absenceRows, r => r.employee_id)
   const priorBy = new Map<string, PriorSlip>()
@@ -1115,7 +1139,8 @@ async function handleGenerate(
       // Allowances, claims and commission on this payslip (undefined: could not be read, leave as they are).
       const slipItems = payCtx ? payItemsFor(payCtx, raw, existingPay.id, existingPay.pay_items) : undefined
       const hasLines = Boolean(existingPay.payslip_lines && typeof existingPay.payslip_lines === 'object')
-      let baseLines = hasLines ? existingPay.payslip_lines as Record<string, unknown> : (slipItems ? linesFromSlip(slip) : null)
+      const benefitRowsNow = benefitsBy.get(raw.id) ?? []
+      let baseLines = hasLines ? existingPay.payslip_lines as Record<string, unknown> : (slipItems || benefitRowsNow.length > 0 ? linesFromSlip(slip) : null)
       const otNow = workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, baseLines)
       const refreshOpts = {
         sundayHolidayNow: otNow.sundayHoliday,
@@ -1127,6 +1152,7 @@ async function handleGenerate(
         sundayHolidayDelta: hasLines ? (slip.sunday_holiday?.total ?? 0) - (parseSundayHoliday(existingPay.sunday_holiday)?.total ?? 0) : 0,
         ...(hasLines ? {} : { forceAutoPaye: true }),
         ...(slipItems !== undefined ? { payItems: slipItems, previousPayItems: parsePayItems(existingPay.pay_items) } : {}),
+        previousBenefits: parseBenefits(existingPay.benefits),
       }
       // A saved salary line left at an earlier rate (the pay changed in salary history after this payslip was worked
       // out) follows the new rate; PAYE and UIF follow it when they were automatic (30 Dec 2026).
@@ -1138,14 +1164,16 @@ async function handleGenerate(
           history: salaryHistory, periodEnd, currentFallback: 0,
         })
         if (stale) {
-          const before = payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), otNow.amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), refreshOpts)
+          const before = payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), otNow.amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), { ...refreshOpts, benefits: parseBenefits(existingPay.benefits) })
           staleOpts = { forceAutoPaye: Math.abs(before.paye - before.autoPaye) < 0.05, previousGross: before.gross }
           salaryNote = `Salary line R${(Number(baseLines.regular) || 0).toFixed(2)} to R${Number(slip.regular_pay).toFixed(2)}: pay in salary history changed from R${stale.oldRate.toFixed(2)} to R${stale.newRate.toFixed(2)}`
           baseLines = { ...baseLines, regular: Number(slip.regular_pay) }
         }
       }
+      // Benefits for the month; a % of salary is worked on the salary line.
+      const slipBenefits = benefitsForPeriod(benefitRowsNow, periodStart, periodEnd, Number(baseLines?.regular ?? slip.regular_pay) || 0)
       const typed = baseLines
-        ? payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), otNow.amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), { ...refreshOpts, ...staleOpts })
+        ? payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), otNow.amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), { ...refreshOpts, ...staleOpts, benefits: slipBenefits })
         : null
       const patch = {
         ...figures,
@@ -1166,6 +1194,7 @@ async function handleGenerate(
             }
           : {}),
         ...(slipItems !== undefined ? { pay_items: slipItems } : {}),
+        benefits: slipBenefits.items.length > 0 ? slipBenefits : null,
         audit_log: [
           ...priorAudit,
           { action: 'refreshed', detail: `Month ${periodStart} to ${periodEnd} by user ${actorUserId}`, at: new Date().toISOString() },
@@ -1189,12 +1218,16 @@ async function handleGenerate(
     const priorSlip = priorBy.get(raw.id)
     const newId = crypto.randomUUID()
     const newItems = payCtx ? payItemsFor(payCtx, raw, newId, null) : undefined
+    const newBenefitRows = benefitsBy.get(raw.id) ?? []
+    let newBenefits: BenefitsOnSlip = NO_BENEFITS
     // Last month's lines carry over, except amounts for that month only: overtime, bonus, refund and
     // unpaid leave start again (23 Dec 2026). PAYE and UIF are worked out again when they were automatic.
     let carried: ReturnType<typeof payeFromCurrentTables> | null = null
     if (priorSlip?.payslip_lines && typeof priorSlip.payslip_lines === 'object') {
       const priorTyped = totalsFromLines(priorSlip.payslip_lines, companyId, raw)
-      const priorCheck = payeFromCurrentTables(priorTyped, priorTyped.overtime, raw.date_of_birth ?? null, raw, taxTableFor(priorSlip.period_start, taxYears))
+      const priorBenefits = parseBenefits(priorSlip.benefits)
+      const priorCheck = payeFromCurrentTables(priorTyped, priorTyped.overtime, raw.date_of_birth ?? null, raw, taxTableFor(priorSlip.period_start, taxYears),
+        priorBenefits.items.length > 0 ? { uifRatePercent: settings.uif_rate_percent, uifCeiling: settings.uif_ceiling_monthly, benefits: priorBenefits } : undefined)
       const priorPayeAutomatic = priorCheck.paye !== priorTyped.paye || Math.abs(priorTyped.paye - priorCheck.autoPaye) < 0.05
       const fresh = {
         ...priorSlip.payslip_lines,
@@ -1203,6 +1236,7 @@ async function handleGenerate(
         // Back pay and final pay are for one month only (30 Dec 2026).
         extraEarnings: withoutOneMonthLines((priorSlip.payslip_lines as { extraEarnings?: { id?: string; label?: string; amount?: number }[] }).extraEarnings),
       }
+      newBenefits = benefitsForPeriod(newBenefitRows, periodStart, periodEnd, Number(fresh.regular ?? slip.regular_pay) || 0)
       carried = payeFromCurrentTables(totalsFromLines(fresh, companyId, raw), workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, null).amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
         uifRatePercent: settings.uif_rate_percent,
         uifCeiling: settings.uif_ceiling_monthly,
@@ -1210,8 +1244,10 @@ async function handleGenerate(
         previousUnpaidDays: 0,
         forceAutoPaye: priorPayeAutomatic,
         ...(newItems !== undefined ? { payItems: newItems, previousPayItems: null } : {}),
+        benefits: newBenefits,
+        previousBenefits: priorBenefits,
       })
-    } else if (newItems) {
+    } else if (newItems || newBenefitRows.length > 0) {
       // No earlier payslip: lines from the engine's figures, with the allowances, claims and commission added.
       carried = payeFromCurrentTables(totalsFromLines(linesFromSlip(slip), companyId, raw), workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, null).amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
         uifRatePercent: settings.uif_rate_percent,
@@ -1219,8 +1255,9 @@ async function handleGenerate(
         engineUnpaidDays: slip.unpaid_leave_days,
         previousUnpaidDays: slip.unpaid_leave_days,
         forceAutoPaye: true,
-        payItems: newItems,
+        payItems: newItems ?? null,
         previousPayItems: null,
+        benefits: (newBenefits = benefitsForPeriod(newBenefitRows, periodStart, periodEnd, Number(slip.regular_pay) || 0)),
       })
     }
     inserts.push({
@@ -1247,6 +1284,7 @@ async function handleGenerate(
           : {}),
         id: newId,
         ...(newItems !== undefined ? { pay_items: newItems } : {}),
+        ...(newBenefits.items.length > 0 ? { benefits: newBenefits } : {}),
         company_id: companyId,
         employee_id: slip.employee_id,
         audit_log: [
@@ -1657,6 +1695,8 @@ async function handleSavePayItems(
     ...(hasLines ? {} : { forceAutoPaye: true }),
     payItems: items,
     previousPayItems: stored,
+    // The payslip's company contributions and fringe benefits stay in PAYE and UIF (30 Dec 2026).
+    benefits: parseBenefits((payment as { benefits?: unknown }).benefits),
   })
   const priorAudit = Array.isArray(payment.audit_log) ? payment.audit_log : []
   const { error: updErr } = await admin.from('payment_approvals').update({

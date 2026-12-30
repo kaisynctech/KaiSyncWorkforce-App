@@ -13,6 +13,7 @@
  * - PAYE 4102 = the payslip PAYE + typed lines confirmed as 4102 (same as the EMP201). UIF 4141 = employee + company.
  */
 import { codeForCustomLine, NOT_ON_IRP5, type SarsCodeSettings } from '@/lib/sars-codes'
+import { benefitCodes, parseBenefits } from '@/lib/payroll/benefits'
 
 export type Irp5Slip = {
   id: string
@@ -30,6 +31,7 @@ export type Irp5Slip = {
   payslip_lines?: unknown
   pay_items?: unknown
   sunday_holiday?: unknown
+  benefits?: unknown
 }
 
 export type SlipFigures = {
@@ -112,6 +114,8 @@ export function slipFigures(slip: Irp5Slip, codes: SarsCodeSettings): SlipFigure
     if (c.code !== NOT_ON_IRP5) add(c.code, l.amount)
   }
   if ((f.codes['3601'] ?? 0) < 0) f.problems.push('Salary less unpaid leave is below zero')
+  // Company contributions and fringe benefits (30 Dec 2026): not paid in cash, so not in gross pay; their own codes.
+  for (const [code, a] of Object.entries(benefitCodes(parseBenefits(slip.benefits)))) add(code, a)
   add('4102', num(slip.paye_amount))
   add('4141', num(slip.uif_employee) + num(slip.uif_employer))
   add('4142', num(slip.sdl_amount))

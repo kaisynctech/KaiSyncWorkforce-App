@@ -59,6 +59,8 @@ import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances,
 import { annualPayments } from '@/lib/payroll/final-pay'
 import { earningsChanged, retaxForEarnings } from '@/lib/payroll/retax-extras'
 import { backPayOf, payeWithBackPay } from '@/lib/payroll/back-pay'
+import { allowancesWithBenefits, parseBenefits } from '@/lib/payroll/benefits'
+import { BenefitsOnPayslip } from '@/components/payroll/BenefitsOnPayslip'
 import { BackPayPanel } from '@/components/payroll/BackPayPanel'
 import { SalaryChangedNote } from '@/components/payroll/SalaryChangedNote'
 import { isPayItemLine, mergePayItemLines, parsePayItems, payeBaseWith, uifBaseWith, type PayItems } from '@/lib/payroll/pay-items'
@@ -1324,7 +1326,8 @@ export default function PayslipDetailPage() {
         payItems: payItemsRef.current,
         table: taxTableFor(payment.period_end, taxYears),
         dateOfBirth,
-        allowances: payeAllowances,
+        allowances: allowancesWithBenefits(payeAllowances, parseBenefits((payment as { benefits?: unknown }).benefits)),
+        benefitTaxable: parseBenefits((payment as { benefits?: unknown }).benefits).totals.taxable,
         uifRatePercent: personPay.uif_rate_percent > 0 ? personPay.uif_rate_percent : uifRate,
         uifCeiling,
         uifFixed: uifTypedRef.current ? 0 : personPay.uif_fixed_amount,
@@ -1482,28 +1485,33 @@ export default function PayslipDetailPage() {
     // SARS figures for this payslip's tax year; the bonus is taxed as an annual payment (10 Dec 2026).
     const table = taxTableFor(payment.period_end, taxYears)
     // What is not taxed (part of allowances and claims) is left out of PAYE; commission is also left out of UIF (23 Dec 2026).
-    const payeBase = payeBaseWith(taxable, piNow)
+    // Company contributions and fringe benefits (30 Dec 2026): not paid in cash, but taxed and part of UIF pay;
+    // company retirement and medical aid count for the deduction and the credits.
+    const benefits = parseBenefits((payment as { benefits?: unknown }).benefits)
+    const benefitTaxable = benefits.totals.taxable
+    const allowancesNow = allowancesWithBenefits(payeAllowances, benefits)
+    const payeBase = payeBaseWith(taxable, piNow) + benefitTaxable
     // Leave paid out when someone leaves is an annual payment too (SARS code 3605), taxed with the bonus (30 Dec 2026).
     const annual = annualPayments(moneyValue(next.bonus), extraRef.current.earnings)
     // Back pay (30 Dec 2026): left out of the monthly pay; its tax (SARS method) is added.
     const backPay = backPayOf(extraRef.current.earnings)
-    const sars = (pay: number, b: number) => calculateMonthlyPaye(pay, dateOfBirth, null, payeAllowances, { table, bonus: b })
+    const sars = (pay: number, b: number) => calculateMonthlyPaye(pay, dateOfBirth, null, allowancesNow, { table, bonus: b })
     const paye = payeWithBackPay(payeBase, annual, backPay, sars)
     // PAYE worked out on gross before 23 Dec 2026 (unpaid leave not taken off) is automatic too.
-    const payeOnGross = payeWithBackPay(gross, annual, backPay, sars)
+    const payeOnGross = payeWithBackPay(gross + benefitTaxable, annual, backPay, sars)
     // So is PAYE worked out before the unpaid leave amount was changed on this page.
     const prevKey = autoApplied.current?.startsWith(`${payment.id}|`) ? autoApplied.current.split('|') : null
     const prevUnpaid = prevKey && prevKey.length > 3 ? moneyValue(prevKey[3]) : null
     const prevTaxable = prevUnpaid !== null ? taxablePay(gross, prevUnpaid) : undefined
-    const payeOnPrevious = prevTaxable !== undefined ? payeWithBackPay(prevTaxable, annual, backPay, sars) : NaN
+    const payeOnPrevious = prevTaxable !== undefined ? payeWithBackPay(prevTaxable + benefitTaxable, annual, backPay, sars) : NaN
     const currentPaye = moneyValue(next.paye)
     const flatEighteen = Math.round(gross * 0.18 * 100) / 100
     const previousGross = gross - moneyValue(next.overtime) + moneyValue(lines.overtime)
-    const previousSars = payeWithBackPay(previousGross, annualPayments(moneyValue(lines.bonus), extraRef.current.earnings), backPay, sars)
+    const previousSars = payeWithBackPay(previousGross + benefitTaxable, annualPayments(moneyValue(lines.bonus), extraRef.current.earnings), backPay, sars)
     // The same on the pay this payslip is taxed on before the overtime change: after unpaid leave and without the
     // untaxed part of allowances and claims (23 Dec 2026). Without it PAYE stayed put when overtime changed.
     const previousTaxable = taxablePay(previousGross, moneyValue(next.unpaidLeave))
-    const previousPayeBase = payeBaseWith(previousTaxable, piNow)
+    const previousPayeBase = payeBaseWith(previousTaxable, piNow) + benefitTaxable
     const previousSarsOnBase = payeWithBackPay(previousPayeBase, annualPayments(moneyValue(lines.bonus), extraRef.current.earnings), backPay, sars)
     // Before 10 Dec 2026 the bonus was taxed as monthly pay: that figure is automatic too.
     const bonusAsMonthly = calculateMonthlyPaye(gross, dateOfBirth, null, payeAllowances, { table })
@@ -1525,7 +1533,7 @@ export default function PayslipDetailPage() {
     // UIF on pay after unpaid leave, unless it is fixed, exempt or typed by a person.
     const currentUif = moneyValue(next.uif)
     const uif = autoUif(currentUif, {
-      gross, taxable: uifBaseWith(taxable, piNow),
+      gross, taxable: uifBaseWith(taxable, piNow) + benefitTaxable,
       ratePercent: personPay.uif_rate_percent > 0 ? personPay.uif_rate_percent : uifRate,
       ceiling: uifCeiling,
       fixed: personPay.uif_fixed_amount,
@@ -1742,7 +1750,9 @@ export default function PayslipDetailPage() {
   const employerRow = payment as (typeof payment & { sdl_amount?: number | null; eti_amount?: number | null; eti_note?: string | null }) | null
   const employerUifNow = moneyValue(lines.uif)
   const employerSdlNow = Number(employerRow?.sdl_amount ?? 0)
-  const costToCompanyNow = Math.round((grossNow + employerUifNow + employerSdlNow) * 100) / 100
+  // Company retirement fund and medical aid contributions are paid by the company on top of pay (30 Dec 2026).
+  const companyContributionsNow = (() => { const t = parseBenefits((payment as { benefits?: unknown } | null)?.benefits).totals; return t.retirement + t.medical })()
+  const costToCompanyNow = Math.round((grossNow + employerUifNow + employerSdlNow + companyContributionsNow) * 100) / 100
   const paidNow = paidLeaveText.trim() === '' ? null : moneyValue(paidLeaveText)
   const sickNow = sickLeaveText.trim() === '' ? null : moneyValue(sickLeaveText)
   const totalTimeOff = paidNow != null && sickNow != null ? Math.round((paidNow + sickNow) * 100) / 100 : null
@@ -2672,11 +2682,12 @@ export default function PayslipDetailPage() {
             <p className="text-[12px] text-text-secondary">Net pay</p>
             <p className="text-[22px] font-semibold text-text-primary mt-1">{fmtR(netNow)}</p>
             <p className="text-[12px] text-text-secondary mt-1">This is the amount they will receive.</p>
-            {(employerUifNow > 0 || employerSdlNow > 0) && (
+            {(employerUifNow > 0 || employerSdlNow > 0 || companyContributionsNow > 0) && (
               <div className="mt-5 mx-auto max-w-sm text-left border border-divider rounded-md">
                 <p className="px-3 py-1.5 text-[11px] font-semibold text-text-secondary tracking-wider uppercase border-b border-divider">Paid by the employer</p>
                 <div className="px-3 py-1 text-[13px] flex justify-between"><span>UIF (employer 1%)</span><span>{fmtR(employerUifNow)}</span></div>
                 {employerSdlNow > 0 && <div className="px-3 py-1 text-[13px] flex justify-between"><span>SDL (1%)</span><span>{fmtR(employerSdlNow)}</span></div>}
+                {companyContributionsNow > 0 && <div className="px-3 py-1 text-[13px] flex justify-between"><span>Retirement fund and medical aid</span><span>{fmtR(companyContributionsNow)}</span></div>}
                 <div className="px-3 py-1.5 text-[13px] font-semibold flex justify-between border-t border-divider"><span>Total cost to company</span><span>{fmtR(costToCompanyNow)}</span></div>
               </div>
             )}
@@ -2700,6 +2711,8 @@ export default function PayslipDetailPage() {
           />
         )}
 
+        <BenefitsOnPayslip benefits={parseBenefits((payment as { benefits?: unknown }).benefits)} />
+
         {payment.status === 'pending' && payment.period_end && (
           <SalaryChangedNote
             employeeId={payment.employee_id}
@@ -2719,7 +2732,7 @@ export default function PayslipDetailPage() {
             periodEnd={payment.period_end}
             editable={payment.status === 'pending'}
             extraEarnings={extraEarnings}
-            calcMonthly={pay => calculateMonthlyPaye(pay, dateOfBirth, null, payeAllowances, { table: taxTableFor(payment.period_end, taxYears) })}
+            calcMonthly={pay => calculateMonthlyPaye(pay, dateOfBirth, null, allowancesWithBenefits(payeAllowances, parseBenefits((payment as { benefits?: unknown }).benefits)), { table: taxTableFor(payment.period_end, taxYears) })}
             onApply={earnings => {
               setExtraEarnings(earnings)
               setMeibcApplied(true)

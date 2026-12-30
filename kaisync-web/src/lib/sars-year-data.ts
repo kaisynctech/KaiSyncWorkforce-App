@@ -28,7 +28,7 @@ export async function loadYearData(supabase: SupabaseClient, companyId: string, 
   const slips: CheckSlip[] = []
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase.from('payment_approvals')
-      .select('id, employee_id, status, period_start, period_end, gross_pay, paye_amount, uif_employee, uif_employer, sdl_amount, eti_amount, earnings_breakdown, deductions_breakdown, payslip_lines, pay_items, sunday_holiday')
+      .select('id, employee_id, status, period_start, period_end, gross_pay, paye_amount, uif_employee, uif_employer, sdl_amount, eti_amount, earnings_breakdown, deductions_breakdown, payslip_lines, pay_items, sunday_holiday, benefits')
       .eq('company_id', companyId).gte('period_start', start).lte('period_start', end).order('period_start').order('id').range(from, from + 999)
     if (error) throw new Error(error.message)
     slips.push(...((data ?? []) as unknown as CheckSlip[]))

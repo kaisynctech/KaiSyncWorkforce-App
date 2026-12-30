@@ -31,4 +31,17 @@ describe('slipFigures: final pay', () => {
     expect(f.codes['3601']).toBe(29800)
     expect(f.unconfirmed).toEqual([])
   })
+  it('adds company contributions and benefits from the payslip', () => {
+    const f = slipFigures({
+      id: 'z', employee_id: 'e', status: 'approved', period_start: '2026-12-01',
+      gross_pay: 30000, paye_amount: 7000, uif_employee: 177.12, uif_employer: 177.12, sdl_amount: 0, eti_amount: 0,
+      earnings_breakdown: [{ label: 'Regular Earnings', amount: 30000 }], deductions_breakdown: [],
+      benefits: { items: [
+        { id: 'p', kind: 'pension', label: 'Pension', value: 2250, taxable: 2250 },
+        { id: 'm', kind: 'medical_aid', label: 'Medical aid', value: 2500, taxable: 2500 },
+        { id: 'c', kind: 'company_car', label: 'Car', value: 10500, taxable: 8400 },
+      ] },
+    }, DEFAULT_SARS_CODES)
+    expect(f.codes).toMatchObject({ '3601': 30000, '3817': 2250, '4001': 2250, '4472': 2250, '3810': 2500, '4474': 2500, '4005': 2500, '3802': 10500, '4582': 8400, '4102': 7000 })
+  })
 })
