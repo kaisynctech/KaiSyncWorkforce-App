@@ -95,3 +95,11 @@ export async function loadOvertimeMonth(sb: SupabaseClient, companyId: string, m
     locked: ((locks.data ?? []) as unknown[]).length > 0,
   }
 }
+
+/** Search by name in either order ("Bongani Khumalo" or "Khumalo, Bongani"), or by employee number. */
+export function matchesPerson(p: { name: string | null; surname: string | null; employee_number?: string | null }, search: string): boolean {
+  const words = search.toLowerCase().replace(/,/g, ' ').split(/\s+/).filter(Boolean)
+  if (!words.length) return true
+  const hay = `${p.name ?? ''} ${p.surname ?? ''} ${p.employee_number ?? ''}`.toLowerCase()
+  return words.every(w => hay.includes(w))
+}

@@ -8,7 +8,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { syncPayslipForDay } from '@/lib/payroll-attendance-sync'
-import { loadOvertimeMonth, type OtDay, type OtMonth } from '@/lib/overtime-days'
+import { loadOvertimeMonth, type OtDay, type OtMonth, matchesPerson } from '@/lib/overtime-days'
 import { bceaOvertimeWarnings, overtimeStatus, type OvertimeStatus } from '@/lib/payroll/overtime-approval'
 
 const thisMonth = () => new Date().toISOString().slice(0, 7)
@@ -17,6 +17,7 @@ const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleString('
 const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
 const time = (d: Date | null, tz: string) => d ? d.toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz }) : '—'
 const H = (n: number) => n.toFixed(2)
+const PAGE = 200
 const STATUS: Record<OvertimeStatus, { label: string; cls: string }> = {
   waiting: { label: 'Waiting', cls: 'bg-amber-100 text-amber-800' },
   approved: { label: 'Approved', cls: 'bg-green-100 text-green-700' },
@@ -38,6 +39,8 @@ export function OvertimeApprovals({ companyId, timeZone }: { companyId: string; 
   const [part, setPart] = useState<{ key: string; hours: string; note: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  // A busy month can have well over a thousand days: show them in pages so phones stay quick.
+  const [limit, setLimit] = useState(PAGE)
 
   const load = useCallback(async () => {
     setLoading(true); setError(null)
@@ -58,7 +61,7 @@ export function OvertimeApprovals({ companyId, timeZone }: { companyId: string; 
     })
   }, [data])
   const shown = rows.filter(r => (filter === 'all' || (filter === 'open' ? (r.status === 'waiting' || r.status === 'changed') : r.status === filter))
-    && (!search || `${r.person.name} ${r.person.surname} ${r.person.employee_number ?? ''}`.toLowerCase().includes(search.toLowerCase())))
+    && matchesPerson(r.person, search))
   const counts = useMemo(() => {
     const c: Record<string, number> = { open: 0, all: rows.length }
     for (const r of rows) { c[r.status] = (c[r.status] ?? 0) + 1; if (r.status === 'waiting' || r.status === 'changed') c.open++ }
@@ -92,22 +95,24 @@ export function OvertimeApprovals({ companyId, timeZone }: { companyId: string; 
     await load()
   }
 
-  const pickable = shown.filter(r => !r.closed)
+  const visible = shown.slice(0, limit)
+  // "Choose all" chooses only the rows on screen, never ones the user cannot see.
+  const pickable = visible.filter(r => !r.closed)
   const th = 'px-2 py-1.5 text-[11px] font-semibold text-text-secondary text-left', td = 'px-2 py-1.5 text-[12px] align-top'
   const btn = 'h-7 px-2 rounded-sm border text-[12px] font-medium disabled:opacity-50'
 
   return (
     <div className="bg-surface border border-divider rounded-lg overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-divider">
-        <button type="button" aria-label="Previous month" onClick={() => setMonth(m => shift(m, -1))} className="h-8 w-8 rounded-sm border border-border"><span className="material-icons text-[18px] align-middle">chevron_left</span></button>
+        <button type="button" aria-label="Previous month" onClick={() => { setMonth(m => shift(m, -1)); setLimit(PAGE) }} className="h-8 w-8 rounded-sm border border-border"><span className="material-icons text-[18px] align-middle">chevron_left</span></button>
         <span className="text-[13px] font-semibold min-w-[120px] text-center">{monthLabel(month)}</span>
-        <button type="button" aria-label="Next month" onClick={() => setMonth(m => shift(m, 1))} className="h-8 w-8 rounded-sm border border-border"><span className="material-icons text-[18px] align-middle">chevron_right</span></button>
+        <button type="button" aria-label="Next month" onClick={() => { setMonth(m => shift(m, 1)); setLimit(PAGE) }} className="h-8 w-8 rounded-sm border border-border"><span className="material-icons text-[18px] align-middle">chevron_right</span></button>
         {(['open', 'approved', 'part', 'declined', 'all'] as const).map(f => (
-          <button key={f} type="button" onClick={() => setFilter(f)} className={`h-7 px-2.5 rounded-full border text-[12px] font-medium ${filter === f ? 'bg-blue-50 border-blue-300 text-blue-700' : 'border-divider text-text-secondary'}`}>
+          <button key={f} type="button" onClick={() => { setFilter(f); setLimit(PAGE) }} className={`h-7 px-2.5 rounded-full border text-[12px] font-medium ${filter === f ? 'bg-blue-50 border-blue-300 text-blue-700' : 'border-divider text-text-secondary'}`}>
             {f === 'open' ? 'To decide' : f === 'all' ? 'All' : STATUS[f].label} ({counts[f] ?? 0})
           </button>
         ))}
-        <input type="search" aria-label="Search" placeholder="Search person…" value={search} onChange={e => setSearch(e.target.value)} className="h-8 rounded-sm border border-border bg-surface px-2 text-[12.5px] min-w-[150px]" />
+        <input type="search" aria-label="Search" placeholder="Search person…" value={search} onChange={e => { setSearch(e.target.value); setLimit(PAGE) }} className="h-8 rounded-sm border border-border bg-surface px-2 text-[12.5px] min-w-[150px]" />
       </div>
       {data && (
         <p className={`px-3 py-2 text-[12px] ${data.needed ? 'text-text-secondary' : 'text-[#92400E]'}`}>
@@ -134,7 +139,7 @@ export function OvertimeApprovals({ companyId, timeZone }: { companyId: string; 
               <th className={`${th} text-right`}>Overtime clocked</th><th className={`${th} text-right`}>Approved</th><th className={th}>Status</th><th className={th}></th>
             </tr></thead>
             <tbody>
-              {shown.map(r => (
+              {visible.map(r => (
                 <tr key={r.key} className="border-b border-divider last:border-0">
                   <td className="px-2 py-1.5 align-top">{!r.closed && <input type="checkbox" aria-label={`Choose ${r.person.surname} ${r.day}`} checked={picked.has(r.key)} onChange={e => { const n = new Set(picked); if (e.target.checked) n.add(r.key); else n.delete(r.key); setPicked(n) }} />}</td>
                   <td className={td}>{dayLabel(r.day)}</td>
@@ -162,6 +167,11 @@ export function OvertimeApprovals({ companyId, timeZone }: { companyId: string; 
                   </td>
                 </tr>
               ))}
+              {shown.length > visible.length && (
+                <tr><td colSpan={8} className="px-3 py-2 text-center">
+                  <button type="button" onClick={() => setLimit(l => l + PAGE)} className="h-7 px-3 rounded-sm border border-border text-[12px] font-medium">Show {Math.min(PAGE, shown.length - visible.length)} more ({shown.length - visible.length} not shown)</button>
+                </td></tr>
+              )}
               {shown.length === 0 && <tr><td colSpan={8} className="px-3 py-6 text-center text-[13px] text-text-secondary">{rows.length ? 'Nothing here for this filter.' : `No clocked overtime in ${monthLabel(month)}.`}</td></tr>}
             </tbody>
           </table>
