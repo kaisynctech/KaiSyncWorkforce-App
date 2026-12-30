@@ -57,9 +57,10 @@ import { isUnpaidLeave } from '@/lib/payroll/leave-days'
 import { exactOvertimeRate, overtimePayForHours, payableOvertimeHours } from '@/lib/payroll/overtime-late-offset'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
 import { annualPayments } from '@/lib/payroll/final-pay'
-import { earningsChanged, retaxForEarnings } from '@/lib/payroll/retax-extras'
+import { earningsChanged, fixedLinesChanged, retaxForEarnings, sarsTaxFor, type FixedLines, type RetaxInput } from '@/lib/payroll/retax-extras'
 import { backPayOf, payeWithBackPay } from '@/lib/payroll/back-pay'
 import { allowancesWithBenefits, parseBenefits } from '@/lib/payroll/benefits'
+import { bonusForTakeHome, type BonusBreakdown } from '@/lib/payroll/net-to-gross'
 import { BenefitsOnPayslip } from '@/components/payroll/BenefitsOnPayslip'
 import { BackPayPanel } from '@/components/payroll/BackPayPanel'
 import { SalaryChangedNote } from '@/components/payroll/SalaryChangedNote'
@@ -386,6 +387,14 @@ function SessionTable({ rows, payForDate, calculationForRow, totalLabel, totalVa
   )
 }
 
+/** The fixed earnings lines of a payslip, in rand (31 Dec 2026). */
+function fixedLinesOf(l: SlipLines): FixedLines {
+  return {
+    regular: moneyValue(l.regular), overtime: moneyValue(l.overtime), bonus: moneyValue(l.bonus),
+    incentive: moneyValue(l.incentive), refund: moneyValue(l.refund), unpaidLeave: moneyValue(l.unpaidLeave),
+  }
+}
+
 export default function PayslipDetailPage() {
   const params = useParams<{ id: string }>()
   const router = useRouter()
@@ -459,6 +468,8 @@ export default function PayslipDetailPage() {
   const [extraDeduction, setExtraDeduction] = useState('')
   const [adjustmentNote, setAdjustmentNote] = useState('')
   const [extraEarnings, setExtraEarnings] = useState<PayslipExtraLine[]>([])
+  // Bonus paid in hand (31 Dec 2026): null = closed.
+  const [bonusHand, setBonusHand] = useState<{ want: string; plan: BonusBreakdown | null; typedPaye: boolean; error: string | null } | null>(null)
   const [extraDeductions, setExtraDeductions] = useState<PayslipExtraLine[]>([])
   const [meibcApplied, setMeibcApplied] = useState(false)
   const extraRef = useRef({ earnings: [] as PayslipExtraLine[], deductions: [] as PayslipExtraLine[], meibcApplied: false })
@@ -1300,10 +1311,57 @@ export default function PayslipDetailPage() {
     setShOverrides(shOverrides.filter(o => o.date !== row.date))
   }
 
+  /** The payslip's lines as the tax helpers need them (31 Dec 2026). */
+  function slipTaxInput(next: SlipLines, earnings: PayslipExtraLine[]): RetaxInput {
+    if (!payment) throw new Error('no payslip')
+    return {
+      regular: moneyValue(next.regular),
+      overtime: moneyValue(next.overtime),
+      bonus: moneyValue(next.bonus),
+      incentive: moneyValue(next.incentive),
+      refund: moneyValue(next.refund),
+      unpaidLeave: moneyValue(next.unpaidLeave),
+      paye: moneyValue(next.paye),
+      uif: moneyValue(next.uif),
+      oldEarnings: earnings,
+      newEarnings: earnings,
+      payItems: payItemsRef.current,
+      table: taxTableFor(payment.period_end, taxYears),
+      dateOfBirth,
+      allowances: allowancesWithBenefits(payeAllowances, parseBenefits((payment as { benefits?: unknown }).benefits)),
+      benefitTaxable: parseBenefits((payment as { benefits?: unknown }).benefits).totals.taxable,
+      uifRatePercent: personPay.uif_rate_percent > 0 ? personPay.uif_rate_percent : uifRate,
+      uifCeiling,
+      uifFixed: uifTypedRef.current ? 0 : personPay.uif_fixed_amount,
+      uifExempt: personPay.uif_exempt,
+    }
+  }
+
+  /** Works out the bonus that leaves the amount typed in hand, everything else on the payslip as it is. */
+  function workOutBonusInHand(want: string) {
+    const target = moneyValue(want)
+    if (!payment || !(target > 0)) { setBonusHand({ want, plan: null, typedPaye: false, error: null }); return }
+    const earnings = extraRef.current.earnings
+    const plan = bonusForTakeHome(target, b => sarsTaxFor(slipTaxInput({ ...lines, bonus: moneyText(b) }, earnings)))
+    // PAYE typed by a person does not follow the bonus.
+    const typedPaye = Math.abs(sarsTaxFor(slipTaxInput(lines, earnings)).paye - moneyValue(lines.paye)) >= 0.05
+    setBonusHand({ want, plan, typedPaye, error: plan ? null : 'That amount can\'t be reached.' })
+  }
+
+  function putBonusInHand() {
+    const plan = bonusHand?.plan
+    if (!plan) return
+    const next = { ...lines, bonus: moneyText(plan.bonus) }
+    setLines(next)
+    setBonusHand(null)
+    void saveLines(next, undefined, { ...extraRef.current }, lines)
+  }
+
   async function saveLines(
     nextIn: SlipLines,
     flags?: { payFull?: boolean; waive?: boolean; unpaidAbsenceDates?: string[]; overtimeLateOffsetDates?: string[] },
     extras?: { earnings: PayslipExtraLine[]; deductions: PayslipExtraLine[]; meibcApplied: boolean },
+    before?: SlipLines,
   ) {
     if (!payment || payment.status !== 'pending') return
     setBusy(true)
@@ -1311,27 +1369,14 @@ export default function PayslipDetailPage() {
     const extra = extras ?? extraRef.current
     let next = nextIn
     const oldEarnings = savedEarningsRef.current
-    if (oldEarnings && earningsChanged(oldEarnings, extra.earnings)) {
+    // A person changed the salary, bonus, incentive or refund line: PAYE and UIF follow, unless typed (31 Dec 2026).
+    const fixedBefore = before ? fixedLinesOf(before) : null
+    const fixedMoved = fixedBefore != null && fixedLinesChanged(fixedBefore, fixedLinesOf(next))
+    if ((oldEarnings && earningsChanged(oldEarnings, extra.earnings)) || fixedMoved) {
       const retaxed = retaxForEarnings({
-        regular: moneyValue(next.regular),
-        overtime: moneyValue(next.overtime),
-        bonus: moneyValue(next.bonus),
-        incentive: moneyValue(next.incentive),
-        refund: moneyValue(next.refund),
-        unpaidLeave: moneyValue(next.unpaidLeave),
-        paye: moneyValue(next.paye),
-        uif: moneyValue(next.uif),
-        oldEarnings,
-        newEarnings: extra.earnings,
-        payItems: payItemsRef.current,
-        table: taxTableFor(payment.period_end, taxYears),
-        dateOfBirth,
-        allowances: allowancesWithBenefits(payeAllowances, parseBenefits((payment as { benefits?: unknown }).benefits)),
-        benefitTaxable: parseBenefits((payment as { benefits?: unknown }).benefits).totals.taxable,
-        uifRatePercent: personPay.uif_rate_percent > 0 ? personPay.uif_rate_percent : uifRate,
-        uifCeiling,
-        uifFixed: uifTypedRef.current ? 0 : personPay.uif_fixed_amount,
-        uifExempt: personPay.uif_exempt,
+        ...slipTaxInput(next, extra.earnings),
+        before: fixedBefore ?? undefined,
+        oldEarnings: oldEarnings ?? extra.earnings,
       })
       if (Math.abs(retaxed.paye - moneyValue(next.paye)) >= 0.01 || Math.abs(retaxed.uif - moneyValue(next.uif)) >= 0.01) {
         next = { ...next, paye: moneyText(retaxed.paye), uif: moneyText(retaxed.uif) }
@@ -1804,7 +1849,7 @@ export default function PayslipDetailPage() {
                 setExtraDeductions(deductions)
               }
               setLines(next)
-              void saveLines(next, undefined, { ...extraRef.current, deductions })
+              void saveLines(next, undefined, { ...extraRef.current, deductions }, key === 'paye' || key === 'uif' ? undefined : lines)
             }}
             className="h-8 w-[6.5rem] rounded-md border border-border/70 bg-transparent px-2 text-right text-[12px] text-text-primary outline-none"
           />
@@ -2488,7 +2533,13 @@ export default function PayslipDetailPage() {
                   {amountCell('paye')}
                 </tr>
                 <tr className="h-9">
-                  <td className="px-4 text-[13px] border-b border-divider">Bonus</td>
+                  <td className="px-4 text-[13px] border-b border-divider">
+                    Bonus
+                    {canEdit && (
+                      <button type="button" onClick={() => setBonusHand(bonusHand ? null : { want: '', plan: null, typedPaye: false, error: null })}
+                        className="ml-2 text-[11.5px] text-primary hover:underline">from amount in hand</button>
+                    )}
+                  </td>
                   {amountCell('bonus')}
                   <td className="px-4 text-[13px] border-b border-l border-divider">Loan Deduction</td>
                   {amountCell('loanDeduction')}
@@ -2636,6 +2687,37 @@ export default function PayslipDetailPage() {
               </tbody>
             </table>
           </div>
+          {canEdit && bonusHand && (
+            <div className="border-t border-divider px-4 py-3">
+              <p className="text-[13px] font-semibold text-text-primary">Bonus from the amount in hand</p>
+              <p className="text-[12px] text-text-secondary">Type what the person should get from the bonus after tax. The bonus is taxed as a bonus, the SARS way, with everything else on this payslip as it is.</p>
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="text-[12px] text-text-secondary">Amount in hand (R)
+                  <input type="number" min="0" step="0.01" inputMode="decimal" aria-label="Bonus amount in hand" value={bonusHand.want}
+                    onChange={e => setBonusHand({ want: e.target.value, plan: null, typedPaye: false, error: null })}
+                    onKeyDown={e => { if (e.key === 'Enter') workOutBonusInHand(bonusHand.want) }}
+                    className="block h-8 w-40 rounded-md border border-border bg-surface px-2 text-[13px] text-text-primary outline-none" />
+                </label>
+                <button type="button" onClick={() => workOutBonusInHand(bonusHand.want)} className="h-8 rounded-md border border-border px-3 text-[12.5px] text-text-primary">Work out</button>
+                <button type="button" onClick={() => setBonusHand(null)} className="h-8 rounded-md px-2 text-[12.5px] text-text-secondary">Close</button>
+              </div>
+              {bonusHand.error && <p className="mt-2 text-[12px] text-red-600">{bonusHand.error}</p>}
+              {bonusHand.plan && (
+                <div className="mt-2 max-w-md">
+                  <table className="w-full border-collapse">
+                    <tbody>
+                      <tr><td className="px-2 py-1.5 text-[12.5px] border-b border-divider font-semibold">Bonus (gross)</td><td className="px-2 py-1.5 text-[12.5px] border-b border-divider text-right font-semibold">{fmtR(bonusHand.plan.bonus)}</td></tr>
+                      <tr><td className="px-2 py-1.5 text-[12.5px] border-b border-divider">PAYE on the bonus</td><td className="px-2 py-1.5 text-[12.5px] border-b border-divider text-right">− {fmtR(bonusHand.plan.paye)}</td></tr>
+                      <tr><td className="px-2 py-1.5 text-[12.5px] border-b border-divider">UIF on the bonus</td><td className="px-2 py-1.5 text-[12.5px] border-b border-divider text-right">− {fmtR(bonusHand.plan.uif)}</td></tr>
+                      <tr><td className="px-2 py-1.5 text-[12.5px] border-b border-divider font-semibold">In hand</td><td className="px-2 py-1.5 text-[12.5px] border-b border-divider text-right font-semibold">{fmtR(bonusHand.plan.takeHome)}</td></tr>
+                    </tbody>
+                  </table>
+                  {bonusHand.typedPaye && <p className="mt-1 text-[12px] text-amber-700">PAYE on this payslip was typed by hand, so it won&apos;t change with the bonus and the amount in hand will be different.</p>}
+                  <button type="button" onClick={putBonusInHand} className="mt-2 h-8 rounded-md bg-primary px-3 text-[12.5px] font-medium text-white">Put {fmtR(bonusHand.plan.bonus)} on the Bonus line</button>
+                </div>
+              )}
+            </div>
+          )}
           <table className="w-full border-t border-divider">
             <thead>
               <tr className="bg-primary/10">

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { SalaryFromTakeHome } from '@/components/payroll/SalaryFromTakeHome'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { cn } from '@/lib/utils'
 import { SectionCard, FormField, entryClass } from '@/components/SectionCard'
@@ -634,6 +635,11 @@ export default function EditEmployeePage({
           <FormField label="Monthly salary (R)">
             <input type="number" value={monthlySalary} onChange={e => setMonthlySalary(e.target.value)} placeholder="0.00" step="0.01" min="0" className={entryClass} />
           </FormField>
+          {companyId && (
+            <SalaryFromTakeHome companyId={companyId} employeeId={id}
+              form={{ idNumber, pension, medicalAid, medicalDependants, union, uifExempt: exemptUif }}
+              onUse={setMonthlySalary} />
+          )}
           <div className="flex items-center justify-between py-1">
             <p className="text-[14px] font-medium text-text-primary">Pay by hour/day instead</p>
             <Toggle checked={payByHour} onChange={setPayByHour} label="Pay by hour/day instead" />

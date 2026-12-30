@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { SalaryFromTakeHome } from '@/components/payroll/SalaryFromTakeHome'
 import { resolveCurrentMember } from '@/lib/supabase/resolve-company'
 import { SectionCard, FormField, entryClass } from '@/components/SectionCard'
 import { FormSelect } from '@/components/FormSelect'
@@ -331,6 +332,11 @@ export default function CreateEmployeePage() {
           <input type="number" value={monthlySalary} onChange={e => setMonthlySalary(e.target.value)}
             placeholder="0.00" step="0.01" min="0" className={entryClass} />
         </FormField>
+        {companyId && (
+          <SalaryFromTakeHome companyId={companyId}
+            form={{ idNumber, pension, medicalAid, medicalDependants, union, uifExempt: exemptUif }}
+            onUse={setMonthlySalary} />
+        )}
 
         <div className="flex items-center justify-between py-1">
           <div>
