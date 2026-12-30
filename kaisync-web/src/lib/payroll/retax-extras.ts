@@ -6,7 +6,7 @@
  */
 import { calculateMonthlyPaye, type PayeAllowances, type TaxYearTable } from './sars-paye'
 import { annualPayments } from './final-pay'
-import { backPayOf, payeWithBackPay } from './back-pay'
+import { backPayOf, notUifPay, payeWithBackPay } from './back-pay'
 import { payeBaseWith, uifBaseWith, type PayItems } from './pay-items'
 import { autoUif, taxablePay, uifFor } from './slip-tax'
 
@@ -62,12 +62,13 @@ export function retaxForEarnings(i: RetaxInput): { paye: number; uif: number } {
   const paye = Math.abs(i.paye - before.paye) < 0.05 ? after.paye : i.paye
   const uif = autoUif(i.uif, {
     gross: after.gross,
-    taxable: uifBaseWith(after.taxable, i.payItems) + (i.benefitTaxable ?? 0),
+    // Severance and lump sums on leaving are not UIF pay (31 Dec 2026).
+    taxable: Math.max(0, uifBaseWith(after.taxable, i.payItems) + (i.benefitTaxable ?? 0) - notUifPay(i.newEarnings)),
     ratePercent: i.uifRatePercent,
     ceiling: i.uifCeiling,
     fixed: i.uifFixed,
     exempt: i.uifExempt,
-    previousTaxables: [uifBaseWith(before.taxable, i.payItems) + (i.benefitTaxable ?? 0), before.taxable, i.before?.regular ?? i.regular],
+    previousTaxables: [Math.max(0, uifBaseWith(before.taxable, i.payItems) + (i.benefitTaxable ?? 0) - notUifPay(i.oldEarnings)), before.taxable, i.before?.regular ?? i.regular],
   })
   return { paye, uif }
 }
@@ -79,7 +80,7 @@ export function retaxForEarnings(i: RetaxInput): { paye: number; uif: number } {
 export function sarsTaxFor(i: RetaxInput): { paye: number; uif: number } {
   const t = payeFor(i, i.newEarnings)
   const uif = i.uifExempt ? 0 : i.uifFixed > 0 ? cents(i.uifFixed)
-    : uifFor(uifBaseWith(t.taxable, i.payItems) + (i.benefitTaxable ?? 0), i.uifRatePercent, i.uifCeiling)
+    : uifFor(Math.max(0, uifBaseWith(t.taxable, i.payItems) + (i.benefitTaxable ?? 0) - notUifPay(i.newEarnings)), i.uifRatePercent, i.uifCeiling)
   return { paye: t.paye, uif }
 }
 

@@ -58,9 +58,10 @@ import { exactOvertimeRate, overtimePayForHours, payableOvertimeHours } from '@/
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type PayeAllowances, type TaxYearTable } from '@/lib/payroll/sars-paye'
 import { annualPayments } from '@/lib/payroll/final-pay'
 import { earningsChanged, fixedLinesChanged, retaxForEarnings, sarsTaxFor, type FixedLines, type RetaxInput } from '@/lib/payroll/retax-extras'
-import { backPayOf, payeWithBackPay } from '@/lib/payroll/back-pay'
+import { backPayOf, notUifPay, payeWithBackPay } from '@/lib/payroll/back-pay'
 import { allowancesWithBenefits, parseBenefits } from '@/lib/payroll/benefits'
 import { bonusForTakeHome, type BonusBreakdown } from '@/lib/payroll/net-to-gross'
+import { LumpSumPanel } from '@/components/payroll/LumpSumPanel'
 import { CourtOrdersOnPayslip } from '@/components/payroll/CourtOrdersOnPayslip'
 import { BenefitsOnPayslip } from '@/components/payroll/BenefitsOnPayslip'
 import { BackPayPanel } from '@/components/payroll/BackPayPanel'
@@ -1580,7 +1581,8 @@ export default function PayslipDetailPage() {
     // UIF on pay after unpaid leave, unless it is fixed, exempt or typed by a person.
     const currentUif = moneyValue(next.uif)
     const uif = autoUif(currentUif, {
-      gross, taxable: uifBaseWith(taxable, piNow) + benefitTaxable,
+      // Severance and lump sums on leaving are not UIF pay (31 Dec 2026).
+      gross, taxable: Math.max(0, uifBaseWith(taxable, piNow) + benefitTaxable - notUifPay(extraRef.current.earnings)),
       ratePercent: personPay.uif_rate_percent > 0 ? personPay.uif_rate_percent : uifRate,
       ceiling: uifCeiling,
       fixed: personPay.uif_fixed_amount,
@@ -2797,6 +2799,17 @@ export default function PayslipDetailPage() {
             }}
           />
         )}
+
+        <LumpSumPanel
+          editable={payment.status === 'pending'}
+          extraEarnings={extraEarnings}
+          today={new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' })}
+          onApply={earnings => {
+            setExtraEarnings(earnings)
+            setMeibcApplied(true)
+            void saveLines(lines, undefined, { earnings, deductions: extraDeductions, meibcApplied: true })
+          }}
+        />
 
         <BenefitsOnPayslip benefits={parseBenefits((payment as { benefits?: unknown }).benefits)} />
 

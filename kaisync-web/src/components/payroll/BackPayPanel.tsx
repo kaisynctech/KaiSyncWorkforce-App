@@ -118,7 +118,7 @@ export function BackPayPanel({ employeeId, paymentId, periodStart, periodEnd, ed
         {onSlip ? ` Now on the payslip: ${R(onSlip.amount)}.` : ''}
       </p>
       {earlier.length > 0 && (
-        <p className="text-[12.5px] text-[#92400E]">Earlier tax year: {R(r2(earlier.reduce((t, m) => t + m.backPay, 0)))} for {earlier.map(m => monthName(m.month)).join(', ')}. SARS needs a tax directive for this (IRP5 code 3907), so KaiSync doesn&apos;t put it on the payslip.</p>
+        <p className="text-[12.5px] text-[#92400E]">Earlier tax year: {R(r2(earlier.reduce((t, m) => t + m.backPay, 0)))} for {earlier.map(m => monthName(m.month)).join(', ')}. SARS needs a tax directive for this. When SARS has issued it, add it with &quot;Add a lump sum with a directive&quot; (back pay for earlier tax years, code 3623).</p>
       )}
     </div>
   )

@@ -3,7 +3,7 @@
 /**
  * Final pay on the payslip for the month of a person's last day (30 Dec 2026). BCEA s40: leave not taken is paid out
  * (SARS: annual payment, code 3605, taxed with the bonus method); s38: notice pay when the notice is not worked
- * (normal income, 3601); s41: minimum severance on retrenchment (needs a SARS tax directive: not on the payslip yet).
+ * (normal income, 3601); s41: minimum severance on retrenchment (needs a SARS tax directive: added with "Add a lump sum with a directive", code 3901).
  * HR / owner can see and use it; the lines go on the payslip as income lines and are saved with it.
  */
 import { useCallback, useEffect, useState } from 'react'
@@ -127,7 +127,7 @@ export function FinalPayPanel({ employeeId, paymentId, periodStart, periodEnd, e
       </div>
 
       {p.termination_reason === 11 && (
-        <p className="text-[12.5px] text-[#92400E] border-t border-divider pt-2">Retrenchment: the legal minimum severance pay is one week&apos;s pay per completed year of service (BCEA s41): {years} year{years === 1 ? '' : 's'} × {R(rates.weekly)} = {R(r2(years * rates.weekly))}. Severance needs a SARS tax directive, which KaiSync can&apos;t put on the payslip yet.</p>
+        <p className="text-[12.5px] text-[#92400E] border-t border-divider pt-2">Retrenchment: the legal minimum severance pay is one week&apos;s pay per completed year of service (BCEA s41): {years} year{years === 1 ? '' : 's'} × {R(rates.weekly)} = {R(r2(years * rates.weekly))}. Severance needs a SARS tax directive (IRP3(a) on eFiling). When SARS has issued it, add it below with &quot;Add a lump sum with a directive&quot; (severance, code 3901).</p>
       )}
     </div>
   )

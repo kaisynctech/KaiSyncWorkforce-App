@@ -258,6 +258,25 @@ export function buildEasyFile(o: {
     // Directive (fixed rate or amount).
     const directive = sarsText(contact.tax_directive_number, 15).replace(/\s/g, '')
     if (directive) note(`Tax directive ${directive} is included (3230). Check it is for this tax year.`)
+    // Lump sums paid with a directive (31 Dec 2026): one group per directive, 3230 number, 3231 date issued, 3232 income
+    // code, 3233 amount (BRS v25.3.0, from transaction year 2022). At most 5 directives on a certificate.
+    const lumpDirs = Array.isArray(p.directives) ? p.directives as { number?: unknown; issued?: unknown; code?: unknown; amount?: unknown }[] : []
+    const dirPairs: Pair[] = []
+    const withDirective = new Set<string>()
+    for (const d of lumpDirs) {
+      const no = s(d.number).toUpperCase().replace(/[^A-Z0-9]/g, ''), issued = s(d.issued).slice(0, 10), code = s(d.code), value = Math.floor(Number(d.amount) + 1e-9)
+      if (!/^[A-Z0-9]{1,15}$/.test(no)) err(`Directive number ${s(d.number)} is not valid`)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(issued) || issued > o.today) err(`Directive ${no}: date issued is missing or in the future`)
+      if (!['3901', '3907', '3623'].includes(code)) err(`Directive ${no}: income code ${code} is not supported`)
+      else if (!(raw[code] > 0)) err(`Directive ${no} is for code ${code}, which is not on the certificate`)
+      if (!(value > 0)) err(`Directive ${no}: amount is missing`)
+      withDirective.add(code)
+      dirPairs.push(q('3230', no), n('3231', ymd(issued)), n('3232', code))
+      const t = money('3233', value); dirPairs.push(n('3233', t)); amountTotal += Number(t)
+    }
+    for (const code of ['3901', '3907', '3623']) if (raw[code] > 0 && !withDirective.has(code)) err(`Code ${code} needs its SARS tax directive (3230)`)
+    if (raw['4115'] && !raw['3901']) err('Tax on a severance benefit (4115) without the severance benefit (3901)')
+    if (lumpDirs.length + (directive ? 1 : 0) > 5) err('More than 5 tax directives on one certificate')
 
     // Bank.
     const B = (p.bank ?? {}) as Record<string, unknown>
@@ -294,6 +313,7 @@ export function buildEasyFile(o: {
       ...(home.postal ? [q('3217', home.postal)] : []), q('3285', home.country),
       q('3279', 'N'), n('3288', 1),
       ...(directive ? [q('3230', directive)] : []),
+      ...dirPairs,
       ...bankPairs,
       ...amt,
     ]

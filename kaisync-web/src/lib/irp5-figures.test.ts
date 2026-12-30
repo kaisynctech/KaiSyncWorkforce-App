@@ -45,3 +45,32 @@ describe('slipFigures: final pay', () => {
     expect(f.codes).toMatchObject({ '3601': 30000, '3817': 2250, '4001': 2250, '4472': 2250, '3810': 2500, '4474': 2500, '4005': 2500, '3802': 10500, '4582': 8400, '4102': 7000 })
   })
 })
+
+describe('slipFigures: lump sums with a directive (31 Dec 2026)', () => {
+  it('severance on 3901 with its tax on 4115; back pay for earlier years on 3623 with its tax in 4102; directives listed', () => {
+    const f = slipFigures({
+      id: 'z', employee_id: 'e', status: 'approved', period_start: '2026-12-01',
+      gross_pay: 120000, paye_amount: 24000, uif_employee: 177.12, uif_employer: 177.12, sdl_amount: 0, eti_amount: 0,
+      earnings_breakdown: [
+        { label: 'Regular Earnings', amount: 20000 },
+        { label: 'Severance benefit (directive ABC123)', amount: 80000 },
+        { label: 'Back pay for earlier tax years (directive X9)', amount: 20000 },
+      ],
+      deductions_breakdown: [{ label: 'UIF', amount: 177.12 }, { label: 'PAYE', amount: 24000 }],
+      payslip_lines: { extraEarnings: [
+        { id: 'ls:3901:t1500000:ABC123:20261215', label: 'Severance benefit (directive ABC123)', amount: 80000 },
+        { id: 'ls:3623:t300000:X9:20261210', label: 'Back pay for earlier tax years (directive X9)', amount: 20000 },
+      ] },
+    }, DEFAULT_SARS_CODES)
+    expect(f.codes['3601']).toBe(20000)
+    expect(f.codes['3901']).toBe(80000)
+    expect(f.codes['3623']).toBe(20000)
+    expect(f.codes['4115']).toBe(15000)
+    expect(f.codes['4102']).toBe(9000)
+    expect(f.directives).toEqual([
+      { number: 'ABC123', issued: '2026-12-15', code: '3901', amount: 80000 },
+      { number: 'X9', issued: '2026-12-10', code: '3623', amount: 20000 },
+    ])
+    expect(f.problems).toEqual([])
+  })
+})

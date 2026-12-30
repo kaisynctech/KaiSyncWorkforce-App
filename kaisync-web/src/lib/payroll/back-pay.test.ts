@@ -136,3 +136,26 @@ describe('staleSalaryLine', () => {
     expect(rateChangedSince({ history: h, periodEnd: '2026-12-31', basis: 'monthly', linesAt: '2026-12-30T14:00:00Z' })).toBeNull()
   })
 })
+
+describe('lump sums with a SARS directive (31 Dec 2026)', () => {
+  it('the payslip line keeps the code, tax, directive number and date', async () => {
+    const { lumpSumLineId, parseLumpSumId, lumpSumsOf, notUifPay, backPayOf, withoutOneMonthLines, cleanDirective } = await import('./back-pay')
+    const id = lumpSumLineId({ code: '3901', tax: 12345.67, directive: 'abc-123 456', issued: '2026-12-15' })
+    expect(id).toBe('ls:3901:t1234567:ABC123456:20261215')
+    expect(parseLumpSumId(id)).toEqual({ code: '3901', tax: 12345.67, directive: 'ABC123456', issued: '2026-12-15' })
+    expect(parseLumpSumId('ls:3999:t1:A:20261215')).toBeNull()
+    expect(cleanDirective('1234567890123456789')).toHaveLength(15)
+    const lines = [
+      { id, label: 'Severance benefit (directive ABC123456)', amount: 80000 },
+      { id: 'ls:3623:t300000:X9:20261210', label: 'Back pay for earlier tax years (directive X9)', amount: 20000 },
+      { id: 'bp:t7900:2026-10.2026-11', label: 'Back pay (Oct–Nov 2026)', amount: 1500 },
+      { id: 'other', label: 'Income', amount: 100 },
+    ]
+    expect(lumpSumsOf(lines).map(l => [l.code, l.amount, l.tax])).toEqual([['3901', 80000, 12345.67], ['3623', 20000, 3000]])
+    // PAYE: all three are taxed apart from the monthly pay; their tax is added.
+    expect(backPayOf(lines)).toEqual({ amount: 101500, tax: 15424.67, months: ['2026-10', '2026-11'] })
+    // UIF and SDL: only severance and lump sums on leaving are left out.
+    expect(notUifPay(lines)).toBe(80000)
+    expect(withoutOneMonthLines(lines).map(l => l.id)).toEqual(['other'])
+  })
+})

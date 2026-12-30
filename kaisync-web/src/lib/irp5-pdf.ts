@@ -115,6 +115,18 @@ function drawCertificate(doc: jsPDF, c: CertificateForPdf) {
   const tax = codes.filter(([k]) => TAX.has(k) && k !== '4149').sort()
   table('Employees tax, SDL and UIF', [...tax, ...codes.filter(([k]) => k === '4149')] as [string, number][], cents)
 
+  // Tax directives for lump sums (31 Dec 2026): number, date issued, income code, amount (BRS 3230-3233).
+  const dirs = Array.isArray(p.directives) ? p.directives as { number?: string; issued?: string; code?: string; amount?: number }[] : []
+  if (dirs.length) {
+    if (y > 260) { doc.addPage(); y = 16 }
+    doc.setFont('helvetica', 'bold'); doc.text('Tax directives', L, y); y += 4
+    doc.setFont('helvetica', 'normal')
+    for (const d of dirs) {
+      doc.text(ascii(`3230 Directive ${d.number ?? ''} ; 3231 issued ${ymd(d.issued)} ; 3232 code ${d.code ?? ''} ; 3233 amount ${rand(Number(d.amount ?? 0))}`), L + 2, y); y += 4.4
+    }
+    y += 2
+  }
+
   doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5)
   doc.text(ascii(`Made with KaiSync Workforce on ${new Date().toISOString().slice(0, 10)}. ${c.certificate_number ? '' : 'Draft for checking only.'}`), L, 290)
 }

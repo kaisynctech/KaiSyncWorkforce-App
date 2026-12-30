@@ -2,7 +2,7 @@
  * Year-end checks for IRP5 / IT3(a) and the EMP501 (29 Dec 2026). Pure: the screen loads the data and shows
  * the result. Figures: Before KaiSync import + KaiSync payslips (lib/irp5-figures). Rules: SARS BRS v25.3.0.
  */
-import { addCodes, incomeTotal, slipFigures, type Irp5Slip } from '@/lib/irp5-figures'
+import { addCodes, incomeTotal, slipFigures, type Directive, type Irp5Slip } from '@/lib/irp5-figures'
 import { validSaId } from '@/lib/pdf-import'
 import { emp201DueDate, emp201Totals, type SarsSlip, type TypedCodes } from '@/lib/sars'
 import { DEFAULT_SARS_CODES, type SarsCodeSettings } from '@/lib/sars-codes'
@@ -24,7 +24,7 @@ export type CheckFiling = { period_start: string; paye: number; sdl: number; uif
 
 export type Money = { paye: number; uif: number; sdl: number; eti: number }
 export type MonthRow = { month: string; source: 'kaisync' | 'before' | 'none'; payslips: number; declared: Money | null; certificates: Money | null; paid: number | null; status: string; level: Level | 'ok' }
-export type PersonResult = { id: string; name: string; from: string; to: string; codes: Record<string, number>; problems: { level: Level; text: string; fixable?: boolean }[] }
+export type PersonResult = { id: string; name: string; from: string; to: string; codes: Record<string, number>; directives: Directive[]; problems: { level: Level; text: string; fixable?: boolean }[] }
 export type ReconRow = { code: string; label: string; certificates: number; declared: number; diff: number }
 
 export type CheckResult = { company: Issue[]; months: MonthRow[]; recon: ReconRow[]; reconComplete: boolean; people: PersonResult[]; bad: number; warn: number }
@@ -100,6 +100,7 @@ export function yearChecks(o: {
 
   // Per payslip figures.
   const perPerson = new Map<string, Record<string, number>>()
+  const directivesOf = new Map<string, Directive[]>()
   const unconfirmed = new Map<string, { label: string; amount: number; suggested: string; n: number }>()
   const badSlips: string[] = []
   let noLines = 0
@@ -108,6 +109,7 @@ export function yearChecks(o: {
     const f = slipFigures(s, codes)
     const acc = perPerson.get(s.employee_id) ?? {}
     addCodes(acc, f.codes); perPerson.set(s.employee_id, acc)
+    if (f.directives.length) directivesOf.set(s.employee_id, [...(directivesOf.get(s.employee_id) ?? []), ...f.directives])
     for (const u of f.unconfirmed) { const k = `${u.side}:${u.label.toLowerCase()}`; const cur = unconfirmed.get(k) ?? { label: u.label, amount: 0, suggested: u.suggested, n: 0 }; cur.amount = r2(cur.amount + u.amount); cur.n++; unconfirmed.set(k, cur) }
     const who = personOf.get(s.employee_id)
     for (const p of f.problems) badSlips.push(`${who ? fullName(who) : 'Unknown'} · ${monthName(s.period_start)}: ${p}`)
@@ -163,14 +165,15 @@ export function yearChecks(o: {
     const p = personOf.get(id)
     const c: Record<string, number> = {}
     addCodes(c, openAmounts.get(id) ?? {}); addCodes(c, perPerson.get(id) ?? {})
-    certificates.paye += c['4102'] ?? 0; certificates.uif += c['4141'] ?? 0; certificates.sdl += c['4142'] ?? 0; certificates.eti += c['4118'] ?? 0
+    // PAYE on the certificates = 4102 + 4115 (tax on severance benefits, 31 Dec 2026), as on the EMP201.
+    certificates.paye += (c['4102'] ?? 0) + (c['4115'] ?? 0); certificates.uif += c['4141'] ?? 0; certificates.sdl += c['4142'] ?? 0; certificates.eti += c['4118'] ?? 0
     const problems: PersonResult['problems'] = []
     const name = p ? fullName(p) : 'Person no longer in KaiSync'
     const op = o.opening.people.find(x => x.employee_id === id)
     const slipsOf = done.filter(s => s.employee_id === id).map(s => s.period_start.slice(0, 7)).sort()
     const from = [op?.period_from, p?.employment_date && p.employment_date > yStart ? p.employment_date : null, slipsOf[0] ? `${slipsOf[0]}-01` : null].filter(Boolean).sort()[0] as string ?? yStart
     const to = (p?.termination_date && p.termination_date < yEnd) ? p.termination_date : yEnd
-    const paye = c['4102'] ?? 0
+    const paye = (c['4102'] ?? 0) + (c['4115'] ?? 0)
     const contractor = ['contractor', 'subcontractor'].includes(String(p?.worker_type ?? '').toLowerCase())
     if (contractor && !paye) continue
     // No pay and no tax this year: no certificate is needed.
@@ -193,7 +196,10 @@ export function yearChecks(o: {
       if (contractor) problems.push({ level: 'warn', text: 'Contractor with PAYE deducted: needs an IRP5' })
     }
     if (op && op.period_to >= `${o.taxYear - 1}-08-31` && !op.interim_certificate) problems.push({ level: 'warn', text: 'No interim certificate number from the old payroll (needed if it filed the interim EMP501)' })
-    results.push({ id, name, from, to, codes: c, problems })
+    // Lump sums paid with a SARS directive (31 Dec 2026): at most 5 directives on one certificate (BRS 3230).
+    const directives = directivesOf.get(id) ?? []
+    if (directives.length > 5) problems.push({ level: 'bad', text: `${directives.length} tax directives this year: SARS allows at most 5 on one certificate` })
+    results.push({ id, name, from, to, codes: c, directives, problems })
   }
   results.sort((a, b) => (b.problems.some(x => x.level === 'bad') ? 1 : 0) - (a.problems.some(x => x.level === 'bad') ? 1 : 0) || a.name.localeCompare(b.name))
 

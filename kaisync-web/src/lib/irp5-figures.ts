@@ -11,9 +11,12 @@
  * - Lines typed by HR use the company's confirmed code; unconfirmed ones are listed, never guessed into a total
  *   except income, which uses the suggestion so no pay goes missing (and is listed for HR to confirm).
  * - PAYE 4102 = the payslip PAYE + typed lines confirmed as 4102 (same as the EMP201). UIF 4141 = employee + company.
+ * - Lump sums paid with a SARS directive (31 Dec 2026) are found by their payslip line: their own code (3901, 3907,
+ *   3623) and the directive (3230-3233). The tax on a severance benefit (3901) goes in 4115, not 4102.
  */
 import { codeForCustomLine, NOT_ON_IRP5, type SarsCodeSettings } from '@/lib/sars-codes'
 import { benefitCodes, parseBenefits } from '@/lib/payroll/benefits'
+import { lumpSumsOf } from '@/lib/payroll/back-pay'
 
 export type Irp5Slip = {
   id: string
@@ -34,8 +37,12 @@ export type Irp5Slip = {
   benefits?: unknown
 }
 
+/** A SARS tax directive on a certificate (BRS codes 3230 number, 3231 date issued, 3232 income code, 3233 amount). */
+export type Directive = { number: string; issued: string; code: string; amount: number }
+
 export type SlipFigures = {
   codes: Record<string, number>
+  directives: Directive[]
   notOnIrp5: number
   unconfirmed: { side: 'earning' | 'deduction'; label: string; amount: number; suggested: string }[]
   problems: string[]
@@ -64,7 +71,7 @@ const LESS_SALARY = /^(absent\b|unpaid leave)/i
 const NOT_IRP5_DEDUCTION = /^(union|loan deduction|meibc|miebc)/i
 
 export function slipFigures(slip: Irp5Slip, codes: SarsCodeSettings): SlipFigures {
-  const f: SlipFigures = { codes: {}, notOnIrp5: 0, unconfirmed: [], problems: [], noLines: false }
+  const f: SlipFigures = { codes: {}, directives: [], notOnIrp5: 0, unconfirmed: [], problems: [], noLines: false }
   const add = (code: string, a: number) => { if (a) f.codes[code] = r2((f.codes[code] ?? 0) + a) }
   const earnings = lines(slip.earnings_breakdown)
   const gross = num(slip.gross_pay)
@@ -77,8 +84,20 @@ export function slipFigures(slip: Irp5Slip, codes: SarsCodeSettings): SlipFigure
   }
   const items = payItems(slip.pay_items)
   const sh = slip.sunday_holiday && typeof slip.sunday_holiday === 'object' ? num((slip.sunday_holiday as Record<string, unknown>).total) : 0
+  // Lump sums paid with a directive, by their payslip line (31 Dec 2026).
+  const lumps = lumpSumsOf((slip.payslip_lines as { extraEarnings?: { id?: string; label?: string; amount?: number }[] } | null)?.extraEarnings)
+    .map(l => ({ ...l, used: false }))
+  let severanceTax = 0
   for (const l of earnings) {
     if (!l.amount) continue
+    const lump = lumps.find(x => !x.used && x.label.trim() === l.label && Math.abs(x.amount - l.amount) < 0.005)
+    if (lump) {
+      lump.used = true
+      add(lump.code, l.amount)
+      f.directives.push({ number: lump.directive, issued: lump.issued, code: lump.code, amount: r2(l.amount) })
+      if (lump.code === '3901') severanceTax = r2(severanceTax + lump.tax)
+      continue
+    }
     const item = items.find(i => !i.used && i.label === l.label && Math.abs(i.amount - l.amount) < 0.005)
     if (item) {
       item.used = true
@@ -93,7 +112,7 @@ export function slipFigures(slip: Irp5Slip, codes: SarsCodeSettings): SlipFigure
     // Final pay (30 Dec 2026): leave paid out is an annual payment (3605); notice pay is normal income (3601).
     if (/^leave paid out\b/i.test(l.label)) { add('3605', l.amount); continue }
     if (/^notice pay\b/i.test(l.label)) { add('3601', l.amount); continue }
-    // Back pay for months in this tax year is salary (3601); earlier years need a directive and are not on payslips.
+    // Back pay for months in this tax year is salary (3601); earlier years are a lump sum with a directive (3623, above).
     if (/^back pay\b/i.test(l.label)) { add('3601', l.amount); continue }
     if (/^incentive pay$/i.test(l.label)) { add(codes.incentive, l.amount); continue }
     if (/^refund$/i.test(l.label)) { add(codes.refund, l.amount); continue }
@@ -116,7 +135,12 @@ export function slipFigures(slip: Irp5Slip, codes: SarsCodeSettings): SlipFigure
   if ((f.codes['3601'] ?? 0) < 0) f.problems.push('Salary less unpaid leave is below zero')
   // Company contributions and fringe benefits (30 Dec 2026): not paid in cash, so not in gross pay; their own codes.
   for (const [code, a] of Object.entries(benefitCodes(parseBenefits(slip.benefits)))) add(code, a)
-  add('4102', num(slip.paye_amount))
+  // The payslip PAYE includes the tax on a severance benefit: that part goes in 4115.
+  const paye = num(slip.paye_amount)
+  if (severanceTax > paye + 0.005) f.problems.push(`Tax on the severance benefit (R${severanceTax.toFixed(2)}) is more than the PAYE on the payslip (R${paye.toFixed(2)})`)
+  add('4115', Math.min(severanceTax, paye))
+  add('4102', r2(paye - Math.min(severanceTax, paye)))
+  if (lumps.some(l => !l.used)) f.problems.push('A lump sum with a directive is on the payslip lines but not in its earnings: open the payslip and save it again')
   add('4141', num(slip.uif_employee) + num(slip.uif_employer))
   add('4142', num(slip.sdl_amount))
   add('4118', num(slip.eti_amount))

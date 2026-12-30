@@ -31,7 +31,7 @@ import { calendarMonthBounds } from '../_shared/payroll/period.ts'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } from '../_shared/payroll/sars-paye.ts'
 import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/payroll/slip-tax.ts'
 import { annualPayments, onPayrollForMonth } from '../_shared/payroll/final-pay.ts'
-import { backPayOf, payeWithBackPay, staleSalaryLine, withoutOneMonthLines } from '../_shared/payroll/back-pay.ts'
+import { backPayOf, notUifPay, payeWithBackPay, staleSalaryLine, withoutOneMonthLines } from '../_shared/payroll/back-pay.ts'
 import { NO_BENEFITS, allowancesWithBenefits, benefitsForPeriod, parseBenefits, type BenefitRow, type BenefitsOnSlip } from '../_shared/payroll/benefits.ts'
 import { courtOrderLinesFor, hasCourtOrderLines, paidByOrder, withCourtOrders, withoutCourtOrderLines, type CourtOrderRow } from '../_shared/payroll/court-orders.ts'
 import { sundayHolidaySettingsFrom, type SundayHolidayCompanySettings, type SundayHolidayOverride, type SundayHolidayStored } from '../_shared/payroll/sunday-holiday.ts'
@@ -339,7 +339,8 @@ function payeFromCurrentTables(
   const benefits = opts?.benefits ?? NO_BENEFITS
   const benefitsBefore = opts?.previousBenefits ?? benefits
   const payeBase = Math.round((payeBaseWith(taxable, payItemsNow) + benefits.totals.taxable) * 100) / 100
-  const uifBase = Math.round((uifBaseWith(taxable, payItemsNow) + benefits.totals.taxable) * 100) / 100
+  // Severance and lump sums on leaving (paid with a SARS directive) are not UIF pay (31 Dec 2026).
+  const uifBase = Math.round(Math.max(0, uifBaseWith(taxable, payItemsNow) + benefits.totals.taxable - notUifPay(extraEarnings)) * 100) / 100
   const flatOnSavedGross = Math.round(typed.gross * 18) / 100
   const ownAllowances = {
     retirementFundMonthly: emp?.pension_deduction ?? 0,

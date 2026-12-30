@@ -60,3 +60,12 @@ describe('retaxForEarnings', () => {
     expect(fixedLinesChanged(f, { ...f, bonus: 5 })).toBe(true)
   })
 })
+
+describe('lump sums with a directive on the payslip (31 Dec 2026)', () => {
+  it('PAYE = the monthly PAYE + exactly the tax on the directive; severance is not UIF pay', () => {
+    const sev = { id: 'ls:3901:t2000000:ABC123:20261215', label: 'Severance benefit (directive ABC123)', amount: 80000 }
+    const r = retaxForEarnings(input({ regular: 10000, paye: calculateMonthlyPaye(10000, null, null, undefined, { table }), uif: 100, oldEarnings: [], newEarnings: [sev] }))
+    expect(r.paye).toBe(Math.round((calculateMonthlyPaye(10000, null, null, undefined, { table }) + 20000) * 100) / 100)
+    expect(r.uif).toBe(100)
+  })
+})

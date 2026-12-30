@@ -70,7 +70,7 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
         if (!p) continue
         const slips = done.filter(s => s.employee_id === r.id).map(s => { const f = slipFigures(s, d.codes); return { period_start: s.period_start, period_end: s.period_end, paye: f.codes['4102'] ?? 0, medicalAid: f.codes['4005'] ?? 0 } })
         const op = d.opening.people.find(x => x.employee_id === r.id)
-        const draft = buildCertificate({ taxYear, today: todayIso(), payeReference: d.employer.paye_reference, person: p, codes: r.codes, from: r.from, to: r.to, slips, interimCertificate: op?.interim_certificate ?? null, tables: d.tables })
+        const draft = buildCertificate({ taxYear, today: todayIso(), payeReference: d.employer.paye_reference, person: p, codes: r.codes, directives: r.directives, from: r.from, to: r.to, slips, interimCertificate: op?.interim_certificate ?? null, tables: d.tables })
         out.push({ draft, name: r.name, leftOn: p.termination_date && p.termination_date <= yearEnd ? p.termination_date : null })
       }
       setData(d); setRows(out); setIssued((reg.data ?? []) as unknown as Issued[]); setAccepted(((acc.data as { accepted_on?: string } | null)?.accepted_on) ?? null); setPicked(new Set())
@@ -94,7 +94,7 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
     const certs: Emp501Cert[] = rows.map(r => {
       const c = active.get(r.draft.employee_id)
       const codes = (c?.codes ?? r.draft.codes) as Record<string, number>
-      return { name: r.name, number: c?.certificate_number ?? null, type: c?.cert_type ?? r.draft.cert_type, taxable: codes['3699'] ?? 0, nonTaxable: codes['3696'] ?? 0, paye: codes['4102'] ?? 0, uif: codes['4141'] ?? 0, sdl: codes['4142'] ?? 0, eti: codes['4118'] ?? 0 }
+      return { name: r.name, number: c?.certificate_number ?? null, type: c?.cert_type ?? r.draft.cert_type, taxable: codes['3699'] ?? 0, nonTaxable: codes['3696'] ?? 0, paye: (codes['4102'] ?? 0) + (codes['4115'] ?? 0), uif: codes['4141'] ?? 0, sdl: codes['4142'] ?? 0, eti: codes['4118'] ?? 0 }
     })
     const first = data.slips.filter(x => x.status !== 'rejected').map(x => x.period_start.slice(0, 7)).sort()[0] ?? null
     return buildEmp501({ taxYear, today: todayIso(), firstKaisyncMonth: first, filings: data.filings, opening: data.opening.emp201, certificates: certs })
@@ -224,7 +224,7 @@ export function Irp5Certificates({ companyId, taxYear }: { companyId: string; ta
                         )}
                       </td>
                       <td className={`${td} text-right`}>{R(r.draft.codes['3699'] ?? 0)}</td>
-                      <td className={`${td} text-right`}>{R(r.draft.codes['4102'] ?? 0)}</td>
+                      <td className={`${td} text-right`}>{R((r.draft.codes['4102'] ?? 0) + (r.draft.codes['4115'] ?? 0))}</td>
                       <td className={td}>
                         {c ? (
                           <div>

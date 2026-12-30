@@ -88,6 +88,8 @@ export function buildCertificate(o: {
   taxYear: number; today: string; payeReference: string
   person: CertPerson; codes: Record<string, number>; from: string; to: string
   slips: CertSlip[]; interimCertificate?: string | null; tables?: TaxYearTable[] | null
+  /** Lump sums paid with a SARS directive this year (31 Dec 2026): 3230-3233 in the e@syFile record. */
+  directives?: { number: string; issued: string; code: string; amount: number }[]
 }): CertDraft {
   const p = o.person
   const problems: string[] = [], notes: string[] = []
@@ -141,6 +143,7 @@ export function buildCertificate(o: {
     email: p.email ?? null,
     pay_periods: 12, periods_worked: Math.min(12, monthsWorked(o.from, o.to)),
     address: { unit: p.res_unit ?? '', complex: p.res_complex ?? '', street_number: p.res_street_number ?? '', street: p.res_street ?? '', suburb: p.res_suburb ?? '', city: p.res_city ?? '', postal_code: p.res_postal_code ?? '', country: p.res_country || 'ZA' },
+    ...(o.directives?.length ? { directives: o.directives.map(d => ({ number: d.number, issued: d.issued, code: d.code, amount: d.amount })) } : {}),
     bank: p.bank_account ? { type: bankTypeCode(p.account_type) ?? '0', account: String(p.bank_account).replace(/[\s-]/g, ''), branch: String(p.bank_branch_code ?? '').replace(/\s/g, ''), bank_name: p.bank_name ?? '', holder: `${p.name} ${p.surname}`.trim(), relationship: '1' } : { type: '0' },
   }
   return { employee_id: p.id, cert_type, reason_code, period_from: o.from, period_to: o.to, codes, person, keep_number, problems, notes }

@@ -136,7 +136,7 @@ export function SarsChecks({ companyId, taxYear }: { companyId: string; taxYear:
                     </td>
                     <td className={`${td} whitespace-nowrap`}>{day(p.from)} – {day(p.to)}</td>
                     <td className={`${td} text-right`}>{R(incomeTotal(p.codes))}</td>
-                    <td className={`${td} text-right`}>{R(p.codes['4102'] ?? 0)}</td>
+                    <td className={`${td} text-right`}>{R((p.codes['4102'] ?? 0) + (p.codes['4115'] ?? 0))}</td>
                     <td className={`${td} text-right`}>{R(p.codes['4141'] ?? 0)}</td>
                     <td className={td}>
                       {p.problems.length ? p.problems.map(x => <div key={x.text} className={tone[x.level]}>{x.text}</div>) : <span className={tone.ok}>Ready</span>}

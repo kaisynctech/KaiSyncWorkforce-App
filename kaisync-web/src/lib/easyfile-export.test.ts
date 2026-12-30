@@ -130,3 +130,25 @@ describe('buildEasyFile', () => {
     expect(buildEasyFile({ ...base, employer: { ...employer, details: { ...employer.details, contact_phone: '12345' } } }).text).toBeNull()
   })
 })
+
+describe('buildEasyFile: lump sums with a directive (31 Dec 2026)', () => {
+  const sev: FileCert = {
+    ...andile, codes: { '3601': 20000, '3901': 80000, '3699': 100000, '4102': 3000, '4115': 15000, '4141': 354.24, '4149': 18354.24 },
+    person: { ...andile.person, directives: [{ number: 'ABC123', issued: '2026-12-15', code: '3901', amount: 80000.75 }] },
+  }
+  it('writes 3230, 3231, 3232, 3233 for each directive; 4115 with the severance; 6030 counts 3233', () => {
+    const r = buildEasyFile({ ...base, certificates: [sev] })
+    expect(r.problems).toEqual([])
+    const [, cert, trailer] = recs(r.text!)
+    expect(cert).toContain('3230,"ABC123",3231,20261215,3232,3901,3233,80000')
+    expect(cert).toContain('3601,20000,3901,80000,3699,100000,4102,3000.00,4115,15000.00,4141,354.24,4149,18354.24,9999')
+    expect(trailer).toBe(`6010,2,6030,${(20000 + 80000 + 100000 + 3000 + 15000 + 354.24 + 18354.24 + 80000).toFixed(2)},9999`)
+  })
+  it('stops the file when a lump sum has no directive, or 4115 has no severance', () => {
+    const r = buildEasyFile({ ...base, certificates: [{ ...sev, person: andile.person }] })
+    expect(r.text).toBeNull()
+    expect(r.problems.map(p => p.text)).toContain('Code 3901 needs its SARS tax directive (3230)')
+    const r2 = buildEasyFile({ ...base, certificates: [{ ...andile, codes: { ...andile.codes, '4115': 10 } }] })
+    expect(r2.problems.map(p => p.text)).toContain('Tax on a severance benefit (4115) without the severance benefit (3901)')
+  })
+})

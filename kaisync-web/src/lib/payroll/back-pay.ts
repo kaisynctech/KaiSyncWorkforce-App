@@ -6,7 +6,8 @@
  * - Back pay for months in the current tax year goes on the payslip (IRP5 code 3601, no directive). Employees' tax is the
  *   tax on this month's pay plus, for each back-dated month, the extra monthly tax the increase would have caused
  *   (SARS example: R4 250 + R79 x 5 = R4 645).
- * - Back pay for months in an earlier tax year needs a SARS tax directive (code 3907): shown, never put on the payslip.
+ * - Back pay for months in an earlier tax year needs a SARS tax directive (code 3623 from the 2025 tax year; 3907 before):
+ *   HR adds it as a lump sum with the directive (below), with the tax SARS set.
  *
  * The payslip line has id 'bp:t<tax in cents>:<YYYY-MM.YYYY-MM...>' so the tax on it and the months it covers travel with
  * the line (payslip lines store only id, label and amount).
@@ -19,11 +20,17 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 
 export type BackPayOnSlip = { amount: number; tax: number; months: string[] }
 
-/** Back pay on a payslip: its amount, the employees' tax that goes with it, and the months it covers. */
+/**
+ * Amounts on a payslip taxed apart from the monthly pay: back pay (the tax that goes with it, the months it covers) and
+ * lump sums paid with a SARS tax directive (the tax SARS set, 31 Dec 2026). PAYE leaves them out of the monthly pay and
+ * adds their tax.
+ */
 export function backPayOf(extraEarnings: readonly Line[] | null | undefined): BackPayOnSlip {
   let amount = 0, tax = 0
   const months: string[] = []
   for (const l of extraEarnings ?? []) {
+    const ls = parseLumpSumId(l?.id)
+    if (ls) { amount += Math.max(0, Number(l.amount) || 0); tax += ls.tax; continue }
     const m = /^bp:t(\d+):(.+)$/.exec(String(l?.id ?? ''))
     if (!m) continue
     amount += Math.max(0, Number(l.amount) || 0)
@@ -168,9 +175,65 @@ export function backPayLabel(months: string[]): string {
     : `Back pay (${name(first)} ${first.slice(0, 4)}–${name(last)} ${last.slice(0, 4)})`
 }
 
-/** Income lines for one month only (back pay, final pay): left out when next month's payslip starts from this one. */
+/** Income lines for one month only (back pay, final pay, lump sums): left out when next month's payslip starts from this one. */
 export function withoutOneMonthLines<T extends Line>(lines: readonly T[] | null | undefined): T[] {
-  return (lines ?? []).filter(l => !/^(bp|fp):/.test(String(l?.id ?? '')))
+  return (lines ?? []).filter(l => !/^(bp|fp|ls):/.test(String(l?.id ?? '')))
+}
+
+// ---- Lump sums paid with a SARS tax directive (31 Dec 2026) ------------------------------------------------------------
+//
+// SARS (Guide for codes applicable to employees tax certificates 2027; PAYE Employer Reconciliation BRS v25.3.0):
+// - 3901 severance benefit: retrenchment (reduction of staff or the employer closed), age 55 or older, or ill health.
+//   Employees' tax on it goes in 4115 ("PAYE on retirement lump sum and severance benefits").
+// - 3907 other lump sums: e.g. a lump sum on leaving that is not a severance benefit. Tax in 4102.
+// - 3623 back pay ("antedated salary") for earlier tax years, e.g. from a settlement, arbitration award or court order
+//   (from the 2025 tax year; before that it went under 3907). Tax in 4102.
+// Each needs a directive: the certificate gives its number (3230), date issued (3231), income code (3232) and amount
+// (3233). The employer withholds exactly the tax on the directive (Fourth Schedule par 9(3)).
+// 3901 and 3907 are amounts under par (d) of "gross income", so they are not UIF remuneration (UIC Act s1) and not
+// leviable for SDL (SDL Act s3(4)(c)). 3623 is salary for services and stays in UIF.
+//
+// The payslip line has id 'ls:<code>:t<tax in cents>:<directive number>:<date issued YYYYMMDD>'.
+
+export const LUMP_SUM_PREFIX = 'ls:'
+export const LUMP_SUM_CODES = ['3901', '3907', '3623'] as const
+export type LumpSumCode = typeof LUMP_SUM_CODES[number]
+export const LUMP_SUM_NAME: Record<LumpSumCode, string> = {
+  '3901': 'Severance benefit',
+  '3907': 'Lump sum on leaving',
+  '3623': 'Back pay for earlier tax years',
+}
+/** Lump sums that are not UIF remuneration nor leviable for SDL (par (d) of "gross income"). */
+const NOT_UIF: ReadonlySet<string> = new Set(['3901', '3907'])
+
+export type LumpSum = { code: LumpSumCode; tax: number; directive: string; issued: string }
+
+/** SARS directive numbers: letters and digits, at most 15. */
+export const cleanDirective = (v: unknown) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15)
+
+export function lumpSumLineId(o: { code: LumpSumCode; tax: number; directive: string; issued: string }): string {
+  return `${LUMP_SUM_PREFIX}${o.code}:t${Math.max(0, Math.round(o.tax * 100))}:${cleanDirective(o.directive)}:${o.issued.replace(/-/g, '')}`
+}
+
+export function parseLumpSumId(id: unknown): LumpSum | null {
+  const m = /^ls:(\d{4}):t(\d+):([A-Z0-9]{1,15}):(\d{8})$/.exec(String(id ?? ''))
+  if (!m || !(LUMP_SUM_CODES as readonly string[]).includes(m[1])) return null
+  return { code: m[1] as LumpSumCode, tax: Number(m[2]) / 100, directive: m[3], issued: `${m[4].slice(0, 4)}-${m[4].slice(4, 6)}-${m[4].slice(6, 8)}` }
+}
+
+/** The lump sums on a payslip, with their amounts. */
+export function lumpSumsOf(extraEarnings: readonly Line[] | null | undefined): (LumpSum & { amount: number; label: string })[] {
+  const out: (LumpSum & { amount: number; label: string })[] = []
+  for (const l of extraEarnings ?? []) {
+    const ls = parseLumpSumId(l?.id)
+    if (ls) out.push({ ...ls, amount: r2(Math.max(0, Number(l.amount) || 0)), label: String(l.label ?? '') })
+  }
+  return out
+}
+
+/** Part of the pay that is not UIF remuneration (and not leviable for SDL): severance and lump sums on leaving. */
+export function notUifPay(extraEarnings: readonly Line[] | null | undefined): number {
+  return r2(lumpSumsOf(extraEarnings).filter(l => NOT_UIF.has(l.code)).reduce((t, l) => t + l.amount, 0))
 }
 
 // ---- Salary lines left at an old rate --------------------------------------------------------------------------------
