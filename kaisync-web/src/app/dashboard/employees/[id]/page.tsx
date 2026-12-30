@@ -22,6 +22,7 @@ import type { Employee, LeaveRequest, TimePunch } from '@/types/database'
 import { SarsDetailsPersonCard } from '@/components/employees/SarsDetailsPersonCard'
 import { SalaryHistoryCard } from '@/components/employees/SalaryHistoryCard'
 import { BenefitsCard } from '@/components/employees/BenefitsCard'
+import { CourtOrdersCard } from '@/components/employees/CourtOrdersCard'
 import { EmploymentCard } from '@/components/employees/EmploymentCard'
 import { JobChangesCard } from '@/components/employees/JobChangesCard'
 import { OnboardingCard } from '@/components/employees/OnboardingCard'
@@ -601,6 +602,7 @@ export default function EmployeeDetailPage() {
             <EmploymentCard employeeId={employee.id} onChanged={() => void loadEmployee()} />
             <SalaryHistoryCard employeeId={employee.id} refreshKey={Number(employee.monthly_salary ?? 0) + Number(employee.hourly_rate ?? 0) + Number(employee.daily_rate ?? 0)} />
             <BenefitsCard employeeId={employee.id} salary={Number(employee.monthly_salary ?? 0)} />
+            <CourtOrdersCard employeeId={employee.id} salary={Number(employee.monthly_salary ?? 0)} />
             <JobChangesCard employeeId={employee.id} refreshKey={`${employee.branch_id ?? ''}|${employee.department ?? ''}|${employee.position ?? ''}|${employee.manager_id ?? ''}`} />
           </>
         )}

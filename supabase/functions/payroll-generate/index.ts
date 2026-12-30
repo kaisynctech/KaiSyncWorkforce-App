@@ -33,6 +33,7 @@ import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/pay
 import { annualPayments, onPayrollForMonth } from '../_shared/payroll/final-pay.ts'
 import { backPayOf, payeWithBackPay, staleSalaryLine, withoutOneMonthLines } from '../_shared/payroll/back-pay.ts'
 import { NO_BENEFITS, allowancesWithBenefits, benefitsForPeriod, parseBenefits, type BenefitRow, type BenefitsOnSlip } from '../_shared/payroll/benefits.ts'
+import { courtOrderLinesFor, hasCourtOrderLines, paidByOrder, withCourtOrders, withoutCourtOrderLines, type CourtOrderRow } from '../_shared/payroll/court-orders.ts'
 import { sundayHolidaySettingsFrom, type SundayHolidayCompanySettings, type SundayHolidayOverride, type SundayHolidayStored } from '../_shared/payroll/sunday-holiday.ts'
 import {
   DEFAULT_PAY_ITEM_RATES, buildPayItems, commissionItem, isPayItemLine, mergePayItemLines, oneOffItem, parsePayItems, payeBaseWith, uifBaseWith, withTotals,
@@ -226,6 +227,8 @@ function totalsFromLines(raw: Record<string, unknown>, companyId?: string, emp?:
     ...(overtimeOwn !== undefined ? { overtimeOwn } : {}),
     extraEarnings, extraDeductions, meibcApplied: source.meibcApplied === true,
     employeeDeductionsApplied: source.employeeDeductionsApplied === true,
+    // Court order amounts the app put on the payslip (31 Dec 2026).
+    ...(source.courtOrderAuto && typeof source.courtOrderAuto === 'object' && !Array.isArray(source.courtOrderAuto) ? { courtOrderAuto: source.courtOrderAuto } : {}),
   }
   const earnings = [
     { label: 'Regular Earnings', amount: regular },
@@ -963,8 +966,9 @@ async function handleGenerate(
   const priorFrom = `${Number(year) - 2}${periodStart.slice(4)}`
   let existing: ExistingPay[], punchRows: PunchLike[], leaveRows: LeaveRow[], salaryRows: SalaryRow[]
   let ytdRows: YtdRow[], absenceRows: AbsenceRow[], priorRows: PriorSlip[], benefitRows: (BenefitRow & { employee_id: string })[]
+  let orderRows: (CourtOrderRow & { employee_id: string })[]
   try {
-    ;[existing, punchRows, leaveRows, salaryRows, ytdRows, absenceRows, priorRows, benefitRows] = await Promise.all([
+    ;[existing, punchRows, leaveRows, salaryRows, ytdRows, absenceRows, priorRows, benefitRows, orderRows] = await Promise.all([
       fetchForIds<ExistingPay>(ids, part => (from, to) => admin.from('payment_approvals')
         .select('id, employee_id, status, pay_full_base_salary, waive_penalties, manual_paye_override, manual_adjustment, adjustment_note, bonus_amount, bonus_note, payslip_lines, audit_log, unpaid_leave_days, sunday_holiday, pay_items, benefits')
         .eq('company_id', companyId).in('employee_id', part)
@@ -1007,6 +1011,12 @@ async function handleGenerate(
         .eq('company_id', companyId).in('employee_id', part)
         .lte('starts_on', periodEnd).or(`ends_on.is.null,ends_on.gte.${periodStart}`)
         .order('id').range(from, to)),
+      // Court orders running in the month (31 Dec 2026).
+      fetchForIds<CourtOrderRow & { employee_id: string }>(ids, part => (from, to) => admin.from('employee_court_orders')
+        .select('id, employee_id, kind, payee, reference, monthly_amount, total_owed, paid_before, commission_percent, starts_on, ends_on')
+        .eq('company_id', companyId).in('employee_id', part)
+        .lte('starts_on', periodEnd).or(`ends_on.is.null,ends_on.gte.${periodStart}`)
+        .order('id').range(from, to)),
     ])
   } catch (err) {
     return json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500)
@@ -1021,6 +1031,22 @@ async function handleGenerate(
   const leaveBy = groupBy(leaveRows, r => r.employee_id)
   const salaryBy = groupBy(salaryRows, r => r.employee_id)
   const benefitsBy = groupBy(benefitRows, r => r.employee_id)
+  // What each court order has had deducted on approved and paid payslips before this month (31 Dec 2026).
+  const ordersBy = groupBy(orderRows, r => r.employee_id)
+  let paidOnOrders: Record<string, number> = {}
+  if (orderRows.length > 0) {
+    try {
+      const withOrders = [...ordersBy.keys()]
+      const paidSlips = await fetchForIds<{ payslip_lines: unknown }>(withOrders, part => (from, to) => admin.from('payment_approvals')
+        .select('payslip_lines')
+        .eq('company_id', companyId).in('employee_id', part).in('status', ['approved', 'paid']).lt('period_start', periodStart)
+        .order('id').range(from, to))
+      paidOnOrders = paidByOrder(paidSlips)
+    } catch (err) {
+      return json({ ok: false, error: `Court orders could not be read: ${err instanceof Error ? err.message : String(err)}` }, 500)
+    }
+  }
+  const courtLinesFor = (employeeId: string) => courtOrderLinesFor(ordersBy.get(employeeId) ?? [], paidOnOrders, periodStart, periodEnd)
   const ytdBy = groupBy(ytdRows, r => r.employee_id)
   const absenceBy = groupBy(absenceRows, r => r.employee_id)
   const priorBy = new Map<string, PriorSlip>()
@@ -1140,7 +1166,10 @@ async function handleGenerate(
       const slipItems = payCtx ? payItemsFor(payCtx, raw, existingPay.id, existingPay.pay_items) : undefined
       const hasLines = Boolean(existingPay.payslip_lines && typeof existingPay.payslip_lines === 'object')
       const benefitRowsNow = benefitsBy.get(raw.id) ?? []
-      let baseLines = hasLines ? existingPay.payslip_lines as Record<string, unknown> : (slipItems || benefitRowsNow.length > 0 ? linesFromSlip(slip) : null)
+      const courtNow = courtLinesFor(raw.id)
+      let baseLines = hasLines ? existingPay.payslip_lines as Record<string, unknown> : (slipItems || benefitRowsNow.length > 0 || courtNow.length > 0 ? linesFromSlip(slip) : null)
+      // Court orders: the app's lines follow the orders; a line HR changed stays (31 Dec 2026).
+      if (baseLines && (courtNow.length > 0 || hasCourtOrderLines(baseLines))) baseLines = withCourtOrders(baseLines, courtNow)
       const otNow = workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, baseLines)
       const refreshOpts = {
         sundayHolidayNow: otNow.sundayHoliday,
@@ -1229,13 +1258,13 @@ async function handleGenerate(
       const priorCheck = payeFromCurrentTables(priorTyped, priorTyped.overtime, raw.date_of_birth ?? null, raw, taxTableFor(priorSlip.period_start, taxYears),
         priorBenefits.items.length > 0 ? { uifRatePercent: settings.uif_rate_percent, uifCeiling: settings.uif_ceiling_monthly, benefits: priorBenefits } : undefined)
       const priorPayeAutomatic = priorCheck.paye !== priorTyped.paye || Math.abs(priorTyped.paye - priorCheck.autoPaye) < 0.05
-      const fresh = {
+      const fresh = withCourtOrders(withoutCourtOrderLines({
         ...priorSlip.payslip_lines,
         overtime: 0, bonus: 0, refund: 0, unpaidLeave: 0, unpaidLeaveDays: 0,
         unpaidAbsenceDates: [], overtimeLateOffsetDates: [], overtimeOwn: null,
         // Back pay and final pay are for one month only (30 Dec 2026).
         extraEarnings: withoutOneMonthLines((priorSlip.payslip_lines as { extraEarnings?: { id?: string; label?: string; amount?: number }[] }).extraEarnings),
-      }
+      }), courtLinesFor(raw.id))
       newBenefits = benefitsForPeriod(newBenefitRows, periodStart, periodEnd, Number(fresh.regular ?? slip.regular_pay) || 0)
       carried = payeFromCurrentTables(totalsFromLines(fresh, companyId, raw), workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, null).amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
         uifRatePercent: settings.uif_rate_percent,
@@ -1247,9 +1276,9 @@ async function handleGenerate(
         benefits: newBenefits,
         previousBenefits: priorBenefits,
       })
-    } else if (newItems || newBenefitRows.length > 0) {
-      // No earlier payslip: lines from the engine's figures, with the allowances, claims and commission added.
-      carried = payeFromCurrentTables(totalsFromLines(linesFromSlip(slip), companyId, raw), workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, null).amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
+    } else if (newItems || newBenefitRows.length > 0 || courtLinesFor(raw.id).length > 0) {
+      // No earlier payslip: lines from the engine's figures, with the allowances, claims, commission and court orders added.
+      carried = payeFromCurrentTables(totalsFromLines(withCourtOrders(linesFromSlip(slip), courtLinesFor(raw.id)), companyId, raw), workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, null).amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
         uifRatePercent: settings.uif_rate_percent,
         uifCeiling: settings.uif_ceiling_monthly,
         engineUnpaidDays: slip.unpaid_leave_days,
@@ -1535,7 +1564,11 @@ async function handleSaveLines(
   // HR's own overtime total: kept when a save does not send it (23 Dec 2026).
   const sentOwn = Object.prototype.hasOwnProperty.call(body.lines, 'overtimeOwn')
   const oldOwn = typeof existingLines?.overtimeOwn === 'number' ? Math.round(Number(existingLines.overtimeOwn) * 100) / 100 : null
-  const savedLines = !sentOwn && oldOwn !== null ? { ...offsetLines, overtimeOwn: oldOwn } : offsetLines
+  const ownLines = !sentOwn && oldOwn !== null ? { ...offsetLines, overtimeOwn: oldOwn } : offsetLines
+  // Court order amounts the app put on the payslip are kept when a save does not send them (31 Dec 2026).
+  const oldAuto = existingLines?.courtOrderAuto
+  const savedLines = !Object.prototype.hasOwnProperty.call(body.lines, 'courtOrderAuto') && oldAuto && typeof oldAuto === 'object' && !Array.isArray(oldAuto)
+    ? { ...ownLines, courtOrderAuto: oldAuto } : ownLines
   const newOwn = typeof (savedLines as { overtimeOwn?: number }).overtimeOwn === 'number' ? (savedLines as { overtimeOwn: number }).overtimeOwn : null
   const workedOutRaw = Number((body.lines as Record<string, unknown>).overtimeWorkedOut)
   const workedOut = Number.isFinite(workedOutRaw) && workedOutRaw >= 0 ? workedOutRaw : null

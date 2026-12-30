@@ -36,6 +36,7 @@ const PAYROLL_FILES = [
   'final-pay.ts',
   'back-pay.ts',
   'benefits.ts',
+  'court-orders.ts',
 ]
 
 const LIB_FILES = ['punch-session.ts', 'timezone.ts']

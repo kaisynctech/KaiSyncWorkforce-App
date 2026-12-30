@@ -61,6 +61,7 @@ import { earningsChanged, fixedLinesChanged, retaxForEarnings, sarsTaxFor, type 
 import { backPayOf, payeWithBackPay } from '@/lib/payroll/back-pay'
 import { allowancesWithBenefits, parseBenefits } from '@/lib/payroll/benefits'
 import { bonusForTakeHome, type BonusBreakdown } from '@/lib/payroll/net-to-gross'
+import { CourtOrdersOnPayslip } from '@/components/payroll/CourtOrdersOnPayslip'
 import { BenefitsOnPayslip } from '@/components/payroll/BenefitsOnPayslip'
 import { BackPayPanel } from '@/components/payroll/BackPayPanel'
 import { SalaryChangedNote } from '@/components/payroll/SalaryChangedNote'
@@ -2798,6 +2799,9 @@ export default function PayslipDetailPage() {
         )}
 
         <BenefitsOnPayslip benefits={parseBenefits((payment as { benefits?: unknown }).benefits)} />
+
+        <CourtOrdersOnPayslip paymentId={payment.id} employeeId={payment.employee_id} periodStart={payment.period_start ?? ''}
+          deductions={extraDeductions} basic={moneyValue(lines.regular)} grossMinusDeductions={Math.round((grossNow - deductedNow) * 100) / 100} />
 
         {payment.status === 'pending' && payment.period_end && (
           <SalaryChangedNote
