@@ -10,6 +10,7 @@ import { createClient } from '@/lib/supabase/client'
 import { UIF_END_REASONS, employmentStatus, endErrorText, reasonLabel } from '@/lib/employment-end'
 import { bceaNoticeWeeks, contractWarnings, type ContractPerson } from '@/lib/contract-details'
 import { CertificateOfService } from '@/components/employees/CertificateOfService'
+import { PersonUi19 } from '@/components/employees/PersonUi19'
 
 type Person = ContractPerson & { id: string; company_id: string; is_active: boolean; employment_date: string | null; termination_date: string | null; termination_reason: number | null; termination_note: string | null }
 type Event = { id: string; kind: 'ended' | 'end_changed' | 'reactivated' | 'rehired'; event_date: string; reason: number | null; note: string | null; previous: Record<string, unknown> | null; created_by_name: string | null; created_at: string }
@@ -38,7 +39,7 @@ export function EmploymentCard({ employeeId, onChanged }: { employeeId: string; 
   const load = useCallback(async () => {
     const supabase = createClient()
     const [e, h] = await Promise.all([
-      supabase.from('employees').select('id, company_id, is_active, employment_date, termination_date, termination_reason, termination_note, employment_type, contract_end_date, fixed_term_reason, probation_end_date, notice_weeks, monthly_salary, hourly_rate, daily_rate, daily_hours, work_days_weekly, pay_by_hour, pay_basis, eti_domestic_worker').eq('id', employeeId).maybeSingle(),
+      supabase.from('employees').select('id, company_id, name, surname, is_active, employment_date, termination_date, termination_reason, termination_note, employment_type, contract_end_date, fixed_term_reason, probation_end_date, notice_weeks, monthly_salary, hourly_rate, daily_rate, daily_hours, work_days_weekly, pay_by_hour, pay_basis, eti_domestic_worker').eq('id', employeeId).maybeSingle(),
       supabase.from('employee_employment_events' as never).select('id, kind, event_date, reason, note, previous, created_by_name, created_at').eq('employee_id', employeeId).order('created_at', { ascending: false }),
     ])
     const person = (e.data ?? null) as unknown as Person | null
@@ -116,7 +117,13 @@ export function EmploymentCard({ employeeId, onChanged }: { employeeId: string; 
           </div>
         )}
 
-        {canAct && !mode && p.termination_date && <CertificateOfService employeeId={p.id} />}
+        {canAct && !mode && p.termination_date && (
+          <div className="space-y-2 border-t border-divider pt-2">
+            <p className="text-[12.5px] font-semibold text-text-primary">Leaving documents</p>
+            <CertificateOfService employeeId={p.id} />
+            <PersonUi19 employeeId={p.id} companyId={p.company_id} lastDay={p.termination_date} name={`${(p as { name?: string | null }).name ?? ''} ${(p as { surname?: string | null }).surname ?? ''}`.trim() || 'Employee'} />
+          </div>
+        )}
 
         {mode === 'end' && (
           <div className="border-l-2 border-l-primary pl-3 space-y-2">
