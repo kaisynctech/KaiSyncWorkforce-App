@@ -31,7 +31,7 @@ import { calendarMonthBounds } from '../_shared/payroll/period.ts'
 import { calculateMonthlyPaye, taxTableFor, taxYearFromRow, type TaxYearTable } from '../_shared/payroll/sars-paye.ts'
 import { autoUif, taxablePay, unpaidLeaveAfterLeaveChange } from '../_shared/payroll/slip-tax.ts'
 import { annualPayments, onPayrollForMonth } from '../_shared/payroll/final-pay.ts'
-import { backPayOf, payeWithBackPay, withoutOneMonthLines } from '../_shared/payroll/back-pay.ts'
+import { backPayOf, payeWithBackPay, staleSalaryLine, withoutOneMonthLines } from '../_shared/payroll/back-pay.ts'
 import { sundayHolidaySettingsFrom, type SundayHolidayCompanySettings, type SundayHolidayOverride, type SundayHolidayStored } from '../_shared/payroll/sunday-holiday.ts'
 import {
   DEFAULT_PAY_ITEM_RATES, buildPayItems, commissionItem, isPayItemLine, mergePayItemLines, oneOffItem, parsePayItems, payeBaseWith, uifBaseWith, withTotals,
@@ -288,6 +288,8 @@ function payeFromCurrentTables(
     /** Allowances, claims and commission on the payslip now, and the ones the saved lines were made with. */
     payItems?: PayItems | null
     previousPayItems?: PayItems | null
+    /** Gross the saved lines had before their salary line followed a pay change (30 Dec 2026): its UIF is automatic. */
+    previousGross?: number
   }
 ) {
   // Sunday / public holiday pay is inside the overtime line, so a saved line follows its change.
@@ -368,7 +370,8 @@ function payeFromCurrentTables(
         gross, taxable: uifBase, ratePercent: uifRate, ceiling: opts.uifCeiling, fixed: Number(emp?.uif_fixed_amount ?? 0), exempt: Boolean(emp?.uif_exempt), previousTaxable: prevTaxable,
         // The pay the saved lines had before overtime / Sunday and public holiday pay changed (23 Dec 2026).
         // A UIF frozen at 1% of the salary line (copied from an earlier save) is automatic too.
-        previousTaxables: [taxablePay(typed.gross, typed.unpaidLeave), typed.regular, uifBaseWith(savedTaxable, opts?.previousPayItems ?? null), taxable],
+        previousTaxables: [taxablePay(typed.gross, typed.unpaidLeave), typed.regular, uifBaseWith(savedTaxable, opts?.previousPayItems ?? null), taxable,
+          ...(opts?.previousGross !== undefined ? [taxablePay(opts.previousGross, typed.unpaidLeave)] : [])],
       })
     : typed.uif
   const deductions = Math.round((uif + paye + typed.loanDeduction + unpaidLeave + sumExtra(extraDeductions)) * 100) / 100
@@ -1112,20 +1115,37 @@ async function handleGenerate(
       // Allowances, claims and commission on this payslip (undefined: could not be read, leave as they are).
       const slipItems = payCtx ? payItemsFor(payCtx, raw, existingPay.id, existingPay.pay_items) : undefined
       const hasLines = Boolean(existingPay.payslip_lines && typeof existingPay.payslip_lines === 'object')
-      const baseLines = hasLines ? existingPay.payslip_lines as Record<string, unknown> : (slipItems ? linesFromSlip(slip) : null)
+      let baseLines = hasLines ? existingPay.payslip_lines as Record<string, unknown> : (slipItems ? linesFromSlip(slip) : null)
       const otNow = workedOutOvertime(raw as { overtime_hourly_rate?: number | null }, slip, baseLines)
+      const refreshOpts = {
+        sundayHolidayNow: otNow.sundayHoliday,
+        keepOvertime: !otNow.known,
+        uifRatePercent: settings.uif_rate_percent,
+        uifCeiling: settings.uif_ceiling_monthly,
+        engineUnpaidDays: slip.unpaid_leave_days,
+        previousUnpaidDays: hasLines ? (existingPay.unpaid_leave_days ?? 0) : slip.unpaid_leave_days,
+        sundayHolidayDelta: hasLines ? (slip.sunday_holiday?.total ?? 0) - (parseSundayHoliday(existingPay.sunday_holiday)?.total ?? 0) : 0,
+        ...(hasLines ? {} : { forceAutoPaye: true }),
+        ...(slipItems !== undefined ? { payItems: slipItems, previousPayItems: parsePayItems(existingPay.pay_items) } : {}),
+      }
+      // A saved salary line left at an earlier rate (the pay changed in salary history after this payslip was worked
+      // out) follows the new rate; PAYE and UIF follow it when they were automatic (30 Dec 2026).
+      let salaryNote: string | null = null
+      let staleOpts: { forceAutoPaye?: boolean; previousGross?: number } = {}
+      if (hasLines && baseLines) {
+        const stale = staleSalaryLine({
+          savedRegular: Number(baseLines.regular) || 0, engineRegular: Number(slip.regular_pay) || 0, basis: slip.pay_basis,
+          history: salaryHistory, periodEnd, currentFallback: 0,
+        })
+        if (stale) {
+          const before = payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), otNow.amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), refreshOpts)
+          staleOpts = { forceAutoPaye: Math.abs(before.paye - before.autoPaye) < 0.05, previousGross: before.gross }
+          salaryNote = `Salary line R${(Number(baseLines.regular) || 0).toFixed(2)} to R${Number(slip.regular_pay).toFixed(2)}: pay in salary history changed from R${stale.oldRate.toFixed(2)} to R${stale.newRate.toFixed(2)}`
+          baseLines = { ...baseLines, regular: Number(slip.regular_pay) }
+        }
+      }
       const typed = baseLines
-        ? payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), otNow.amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), {
-            sundayHolidayNow: otNow.sundayHoliday,
-            keepOvertime: !otNow.known,
-            uifRatePercent: settings.uif_rate_percent,
-            uifCeiling: settings.uif_ceiling_monthly,
-            engineUnpaidDays: slip.unpaid_leave_days,
-            previousUnpaidDays: hasLines ? (existingPay.unpaid_leave_days ?? 0) : slip.unpaid_leave_days,
-            sundayHolidayDelta: hasLines ? (slip.sunday_holiday?.total ?? 0) - (parseSundayHoliday(existingPay.sunday_holiday)?.total ?? 0) : 0,
-            ...(hasLines ? {} : { forceAutoPaye: true }),
-            ...(slipItems !== undefined ? { payItems: slipItems, previousPayItems: parsePayItems(existingPay.pay_items) } : {}),
-          })
+        ? payeFromCurrentTables(totalsFromLines(baseLines, companyId, raw), otNow.amount, raw.date_of_birth ?? null, raw, taxTableFor(periodEnd, taxYears), { ...refreshOpts, ...staleOpts })
         : null
       const patch = {
         ...figures,
@@ -1149,6 +1169,7 @@ async function handleGenerate(
         audit_log: [
           ...priorAudit,
           { action: 'refreshed', detail: `Month ${periodStart} to ${periodEnd} by user ${actorUserId}`, at: new Date().toISOString() },
+          ...(salaryNote ? [{ action: 'salary line updated', detail: salaryNote, at: new Date().toISOString() }] : []),
         ],
       }
       updates.push(async () => {

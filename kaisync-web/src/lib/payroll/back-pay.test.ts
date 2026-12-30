@@ -91,3 +91,48 @@ describe('withoutOneMonthLines', () => {
     expect(withoutOneMonthLines(lines).map(l => l.id)).toEqual(['abc'])
   })
 })
+
+describe('rate paid = salary history when the pay lines were last worked out', () => {
+  it('a payslip approved after the raise was entered but worked out before it gets back pay', async () => {
+    const { workOutBackPay } = await import('./back-pay')
+    const late = slip('2026-11', { approved_at: '2026-12-20T10:00:00Z', audit_log: [{ action: 'refreshed', at: '2026-11-25T10:00:00Z' }, { action: 'approved', at: '2026-12-20T10:00:00Z' }] })
+    const [m] = workOutBackPay({ history, slips: [late], beforePeriodStart: '2026-12-01', includeOvertime: true })
+    expect(m.backPay).toBe(300)
+  })
+  it('a payslip worked out again after the raise was entered gets none', async () => {
+    const { workOutBackPay } = await import('./back-pay')
+    const redone = slip('2026-11', { audit_log: [{ action: 'refreshed', at: '2026-12-15T10:00:00Z' }] })
+    expect(workOutBackPay({ history, slips: [redone], beforePeriodStart: '2026-12-01', includeOvertime: true })).toEqual([])
+  })
+})
+
+describe('staleSalaryLine', () => {
+  const h = [
+    { effective_date: '2026-12-29', created_at: '2026-12-29T21:00:00Z', kind: 'baseline', monthly_salary: 52600, hourly_rate: 0, daily_rate: 0 },
+    { effective_date: '2026-02-01', created_at: '2026-12-30T13:00:00Z', kind: 'change', monthly_salary: 55000, hourly_rate: 0, daily_rate: 0 },
+  ]
+  it('a full month at the old rate moves to the new one', async () => {
+    const { staleSalaryLine } = await import('./back-pay')
+    expect(staleSalaryLine({ savedRegular: 52600, engineRegular: 55000, basis: 'monthly', history: h, periodEnd: '2026-12-31', currentFallback: 55000 })).toEqual({ oldRate: 52600, newRate: 55000 })
+  })
+  it('a part month at the old rate too', async () => {
+    const { staleSalaryLine } = await import('./back-pay')
+    expect(staleSalaryLine({ savedRegular: 26300, engineRegular: 27500, basis: 'monthly', history: h, periodEnd: '2026-12-31', currentFallback: 55000 })).not.toBeNull()
+  })
+  it('a salary line a person typed is kept', async () => {
+    const { staleSalaryLine } = await import('./back-pay')
+    expect(staleSalaryLine({ savedRegular: 50000, engineRegular: 55000, basis: 'monthly', history: h, periodEnd: '2026-12-31', currentFallback: 55000 })).toBeNull()
+    expect(staleSalaryLine({ savedRegular: 55000, engineRegular: 55000, basis: 'monthly', history: h, periodEnd: '2026-12-31', currentFallback: 55000 })).toBeNull()
+  })
+  it('hourly pay uses the hourly rate', async () => {
+    const { staleSalaryLine } = await import('./back-pay')
+    const hh = [{ effective_date: '2026-01-01', created_at: '2026-12-29T21:00:00Z', kind: 'baseline', monthly_salary: 0, hourly_rate: 100, daily_rate: 0 },
+      { effective_date: '2026-12-01', created_at: '2026-12-30T13:00:00Z', kind: 'change', monthly_salary: 0, hourly_rate: 110, daily_rate: 0 }]
+    expect(staleSalaryLine({ savedRegular: 16000, engineRegular: 17600, basis: 'hourly', history: hh, periodEnd: '2026-12-31', currentFallback: 110 })).toEqual({ oldRate: 100, newRate: 110 })
+  })
+  it('rateChangedSince tells the payslip screen', async () => {
+    const { rateChangedSince } = await import('./back-pay')
+    expect(rateChangedSince({ history: h, periodEnd: '2026-12-31', basis: 'monthly', linesAt: '2026-12-30T10:00:00Z' })).toEqual({ was: 52600, now: 55000 })
+    expect(rateChangedSince({ history: h, periodEnd: '2026-12-31', basis: 'monthly', linesAt: '2026-12-30T14:00:00Z' })).toBeNull()
+  })
+})

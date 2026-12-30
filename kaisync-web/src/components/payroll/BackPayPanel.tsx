@@ -35,7 +35,7 @@ export function BackPayPanel({ employeeId, paymentId, periodStart, periodEnd, ed
     const supabase = createClient()
     const [h, s, o] = await Promise.all([
       supabase.from('employee_salary_history' as never).select('effective_date, created_at, kind, monthly_salary, hourly_rate, daily_rate, pay_by_hour, pay_basis').eq('employee_id', employeeId),
-      supabase.from('payment_approvals').select('id, period_start, period_end, status, approved_at, created_at, regular_pay, overtime_pay, gross_pay, deductions_breakdown, payslip_lines').eq('employee_id', employeeId).in('status', ['approved', 'paid']).lt('period_start', periodStart).order('period_start', { ascending: false }).limit(36),
+      supabase.from('payment_approvals').select('id, period_start, period_end, status, approved_at, created_at, regular_pay, overtime_pay, gross_pay, deductions_breakdown, payslip_lines, audit_log').eq('employee_id', employeeId).in('status', ['approved', 'paid']).lt('period_start', periodStart).order('period_start', { ascending: false }).limit(36),
       supabase.from('payment_approvals').select('id, period_start, payslip_lines').eq('employee_id', employeeId).neq('id', paymentId).neq('status', 'rejected'),
     ])
     if (h.error || s.error) { setErr((h.error ?? s.error)!.message); return }
@@ -82,7 +82,7 @@ export function BackPayPanel({ employeeId, paymentId, periodStart, periodEnd, ed
     <div className="card px-4 py-3 space-y-3 border-l-2 border-l-primary">
       <div>
         <p className="section-label">BACK PAY</p>
-        <p className="text-[12.5px] text-text-secondary">A pay change in Salary history counts from a date before these months were approved, so they were paid at the old rate. The difference is worked out on what was paid (salary or hours, less unpaid leave{overtime ? ', with overtime' : ''}).</p>
+        <p className="text-[12.5px] text-text-secondary">A pay change in Salary history counts from a date before these months were worked out, so they were paid at the old rate. The difference is worked out on what was paid (salary or hours, less unpaid leave{overtime ? ', with overtime' : ''}).</p>
       </div>
       <div className="overflow-x-auto">
         <table className="border-collapse">

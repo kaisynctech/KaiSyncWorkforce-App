@@ -60,6 +60,7 @@ import { annualPayments } from '@/lib/payroll/final-pay'
 import { earningsChanged, retaxForEarnings } from '@/lib/payroll/retax-extras'
 import { backPayOf, payeWithBackPay } from '@/lib/payroll/back-pay'
 import { BackPayPanel } from '@/components/payroll/BackPayPanel'
+import { SalaryChangedNote } from '@/components/payroll/SalaryChangedNote'
 import { isPayItemLine, mergePayItemLines, parsePayItems, payeBaseWith, uifBaseWith, type PayItems } from '@/lib/payroll/pay-items'
 import { autoUif, taxablePay } from '@/lib/payroll/slip-tax'
 import {
@@ -2696,6 +2697,17 @@ export default function PayslipDetailPage() {
               setMeibcApplied(true)
               void saveLines(lines, undefined, { earnings, deductions: extraDeductions, meibcApplied: true })
             }}
+          />
+        )}
+
+        {payment.status === 'pending' && payment.period_end && (
+          <SalaryChangedNote
+            employeeId={payment.employee_id}
+            periodEnd={payment.period_end}
+            basis={(payment as { pay_basis?: string | null }).pay_basis ?? null}
+            auditLog={(payment as { audit_log?: unknown }).audit_log}
+            approvedAt={(payment as { approved_at?: string | null }).approved_at ?? null}
+            createdAt={(payment as { created_at?: string | null }).created_at ?? null}
           />
         )}
 
