@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { UIF_END_REASONS, employmentStatus, endErrorText, reasonLabel } from '@/lib/employment-end'
 import { bceaNoticeWeeks, contractWarnings, type ContractPerson } from '@/lib/contract-details'
+import { CertificateOfService } from '@/components/employees/CertificateOfService'
 
 type Person = ContractPerson & { id: string; company_id: string; is_active: boolean; employment_date: string | null; termination_date: string | null; termination_reason: number | null; termination_note: string | null }
 type Event = { id: string; kind: 'ended' | 'end_changed' | 'reactivated' | 'rehired'; event_date: string; reason: number | null; note: string | null; previous: Record<string, unknown> | null; created_by_name: string | null; created_at: string }
@@ -114,6 +115,8 @@ export function EmploymentCard({ employeeId, onChanged }: { employeeId: string; 
             {(status === 'inactive' || p.termination_date) && <button type="button" onClick={() => open('reactivate')} className="h-8 px-3 rounded-md border border-border text-[12.5px]">{status === 'inactive' ? 'Reactivate' : 'Cancel the leaving date'}</button>}
           </div>
         )}
+
+        {canAct && !mode && p.termination_date && <CertificateOfService employeeId={p.id} />}
 
         {mode === 'end' && (
           <div className="border-l-2 border-l-primary pl-3 space-y-2">
